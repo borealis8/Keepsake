@@ -23,28 +23,53 @@ watch:                                             Keepsake watch face (canvas)
 
 ## Install
 
+Release APKs are minified and resource-shrunk, and signed with the local debug key
+so they sideload without a keystore.
+
+| APK | Debug | Release |
+| --- | --- | --- |
+| Phone (`com.keepsake`) | 52.0 MB | **1.9 MB** |
+| Watch (`com.keepsake`) | 11.8 MB | **1.7 MB** |
+
+```bash
+./gradlew :app:assembleRelease :wear:assembleRelease
+```
+
 **Phone (Pixel 6a)**
 
 ```bash
-./gradlew :app:assembleDebug
-adb install -r app/build/outputs/apk/debug/app-debug.apk
+adb install -r app/build/outputs/apk/release/app-release.apk
 ```
 
-Or push to GitHub and download the `keepsake-debug-apk` artifact from the run, or
-open the folder in Android Studio and Run. Android will ask you to allow installs
-from the app you downloaded it with.
+Or push to GitHub and download both APKs from the run's artifacts, or open the
+folder in Android Studio and Run.
 
 **Watch (Pixel Watch)**
 
+1. On the watch: **Settings → System → About → versions** and tap the build number
+   seven times to unlock **Developer options**.
+2. **Developer options → Wireless debugging → Pair new device**. Keep that screen
+   open; it shows a pairing code and an IP:port.
+3. On the computer:
+
 ```bash
-./gradlew :wear:assembleDebug
-adb connect <watch-ip>:5555          # Wireless debugging on the watch
-adb install -r wear/build/outputs/apk/debug/wear-debug.apk
+adb pair <watch-ip>:<pair-port>       # enter the code shown on the watch
+adb connect <watch-ip>:<debug-port>   # the port on the Wireless debugging screen
+adb -s <watch-ip>:<debug-port> install -r wear/build/outputs/apk/release/wear-release.apk
 ```
 
-Then on the watch: **Settings → Display → Watch face → Keepsake**. Both APKs use
-the same application id (`com.keepsake`) because Wearable Data Layer data is
-private to the package: the phone can only talk to the watch face if they match.
+If the watch is paired to the phone with Bluetooth debugging instead, run
+`adb forward tcp:4444 localabstract:/adb-hub` and `adb connect 127.0.0.1:4444`
+from the phone's side; Wi-Fi is the shorter path.
+
+4. On the watch: **Settings → Display → Watch face**, scroll to the end, pick
+   **Keepsake**, then tap the face to assign complications.
+
+Both APKs use the same application id (`com.keepsake`) and must be signed with the
+same key: the Wearable Data Layer is private to the package, so the phone can only
+talk to the watch face when both come from the same build machine (or the same CI
+run). Mixing a locally built phone APK with a CI-built watch APK silently breaks
+the transfer.
 
 Requirements: JDK 17+, Android SDK platform 34 (compileSdk 34, minSdk 30, which
 covers Wear OS 3 through 5.1). Wrapper pins Gradle 8.7, AGP 8.6.0.
@@ -85,6 +110,12 @@ the reduced-colour photo.
 - Faces, the active face and the folder grant persist in `filesDir/keepsake.json`.
 
 ## Checks run
+
+The release APKs were installed on an API 35 emulator: the minified phone app cold
+starts in 6.1 s (debug took 12.9 s), and the full path — system folder picker →
+DCIM grant → photo tile → compose → save → face detail — ran with an empty crash
+buffer. Note that Android 11+ refuses to grant the root of `Download`, which is
+why the walkthrough uses `DCIM`.
 
 The phone APK was installed and driven on an API 35 emulator (Pixel-class
 1080×2400): cold launch, Faces, Detail with a decoded photo in the dial, the Lean

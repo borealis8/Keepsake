@@ -45,39 +45,33 @@ class KeepsakeWatchFaceService : WatchFaceService() {
         currentUserStyleRepository: CurrentUserStyleRepository,
     ): ComplicationSlotsManager {
         val config = FaceCache.readConfig(this)
+        val slots = buildList {
+            slot(100, config.complication, RectF(0.24f, 0.10f, 0.76f, 0.23f))?.let(::add)
+            slot(101, "Date", RectF(0.18f, 0.71f, 0.82f, 0.83f))?.let(::add)
+        }
+        return ComplicationSlotsManager(slots, currentUserStyleRepository)
+    }
+
+    /**
+     * A default data source the watch cannot provide must not take the whole face
+     * down on first run, so each slot is built on its own and skipped if it fails.
+     */
+    private fun slot(id: Int, choice: String, bounds: RectF): ComplicationSlot? = runCatching {
         val factory = CanvasComplicationFactory { watchState, listener ->
             CanvasComplicationDrawable(ComplicationDrawable(this), watchState, listener)
         }
-        val types = listOf(
-            ComplicationType.SHORT_TEXT,
-            ComplicationType.RANGED_VALUE,
-            ComplicationType.EMPTY,
-        )
-
-        val chosen = ComplicationSlot.createRoundRectComplicationSlotBuilder(
-            /* id = */ 100,
+        ComplicationSlot.createRoundRectComplicationSlotBuilder(
+            id,
             factory,
-            types,
-            DefaultComplicationDataSourcePolicy(
-                dataSourceFor(config.complication),
+            listOf(
                 ComplicationType.SHORT_TEXT,
+                ComplicationType.RANGED_VALUE,
+                ComplicationType.EMPTY,
             ),
-            ComplicationSlotBounds(RectF(0.24f, 0.10f, 0.76f, 0.23f)),
+            DefaultComplicationDataSourcePolicy(dataSourceFor(choice), ComplicationType.SHORT_TEXT),
+            ComplicationSlotBounds(bounds),
         ).build()
-
-        val secondary = ComplicationSlot.createRoundRectComplicationSlotBuilder(
-            /* id = */ 101,
-            factory,
-            types,
-            DefaultComplicationDataSourcePolicy(
-                SystemDataSources.DATA_SOURCE_DAY_OF_WEEK,
-                ComplicationType.SHORT_TEXT,
-            ),
-            ComplicationSlotBounds(RectF(0.18f, 0.71f, 0.82f, 0.83f)),
-        ).build()
-
-        return ComplicationSlotsManager(listOf(chosen, secondary), currentUserStyleRepository)
-    }
+    }.getOrNull()
 
     override suspend fun createWatchFace(
         surfaceHolder: SurfaceHolder,
