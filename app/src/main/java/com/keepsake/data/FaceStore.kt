@@ -114,7 +114,7 @@ class FaceStore(context: Context) {
                 put("dimAmbient", face.lean.dimAmbient)
                 put("minuteHands", face.lean.minuteHands)
                 put("sixteenColour", face.lean.sixteenColour)
-                put("noTiltFade", face.lean.noTiltFade)
+                put("flatAmbient", face.lean.flatAmbient)
             },
         )
         put("leanInstalled", face.leanInstalled)
@@ -134,7 +134,8 @@ class FaceStore(context: Context) {
             dimAmbient = leanJson?.optBoolean("dimAmbient", true) ?: true,
             minuteHands = leanJson?.optBoolean("minuteHands", true) ?: true,
             sixteenColour = leanJson?.optBoolean("sixteenColour", true) ?: true,
-            noTiltFade = leanJson?.optBoolean("noTiltFade", false) ?: false,
+            flatAmbient = leanJson?.optBoolean("flatAmbient", leanJson.optBoolean("noTiltFade", false))
+                ?: false,
         )
         return Face(
             id = json.getString("id"),

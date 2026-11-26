@@ -95,8 +95,8 @@ fun SettingsScreen(
             Text("This build", style = MaterialTheme.typography.titleMedium, color = Ink.Text)
             Spacer(Modifier.height(6.dp))
             Text(
-                "Phone-side designer and previewer for Pixel Watch (Wear OS 5.1 and below). It does not install a face " +
-                    "on the watch yet: that needs the Wear OS module described in the README.",
+                "Designer for Pixel Watch (Wear OS 5.1 and below). Install pushes the flattened photo and settings " +
+                    "to the Keepsake watch face on a paired watch; the watch APK is built from the wear module.",
                 style = MaterialTheme.typography.bodySmall,
                 color = Ink.Muted,
             )

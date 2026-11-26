@@ -30,13 +30,13 @@ data class LeanConfig(
     val dimAmbient: Boolean = true,
     val minuteHands: Boolean = true,
     val sixteenColour: Boolean = true,
-    val noTiltFade: Boolean = false,
+    val flatAmbient: Boolean = false,
 ) {
     val savings: Double
         get() = (if (dimAmbient) 0.7 else 0.0) +
             (if (minuteHands) 0.5 else 0.0) +
             (if (sixteenColour) 0.4 else 0.0) +
-            (if (noTiltFade) 0.4 else 0.0)
+            (if (flatAmbient) 0.4 else 0.0)
 
     /** Projected daily battery use, never below 1% so the bar stays readable. */
     fun projectedDaily(): Double = (FULL_DAILY - savings).coerceAtLeast(1.0)
@@ -48,7 +48,7 @@ data class LeanConfig(
 
         val Sunrise = LeanConfig(dimAmbient = true, minuteHands = false, sixteenColour = false)
         val Quiet = LeanConfig(dimAmbient = true, minuteHands = true, sixteenColour = true)
-        val Sleep = LeanConfig(dimAmbient = true, minuteHands = true, sixteenColour = true, noTiltFade = true)
+        val Sleep = LeanConfig(dimAmbient = true, minuteHands = true, sixteenColour = true, flatAmbient = true)
     }
 }
 

@@ -33,17 +33,23 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.keepsake.data.Complication
 import com.keepsake.data.Face
+import com.keepsake.data.SyncResult
 import com.keepsake.data.Treatment
+import com.keepsake.data.WearSync
 import com.keepsake.ui.theme.Ink
+import kotlinx.coroutines.launch
 
 private val HAND_TONES = listOf(
     Color(0xFFE9B98A),
@@ -63,6 +69,10 @@ fun DetailScreen(
     val bitmap = rememberPhoto(face.photoUri, 900)
     var tab by remember { mutableStateOf("Design") }
     var confirmDelete by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var sending by remember { mutableStateOf(false) }
+    var status by remember(face.id) { mutableStateOf<String?>(null) }
 
     Column(Modifier.fillMaxSize()) {
         Row(
@@ -124,15 +134,47 @@ fun DetailScreen(
             Spacer(Modifier.height(20.dp))
         }
 
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
         ) {
-            GhostButton(label = "Lean", onClick = onLean, color = Ink.Battery)
-            Spacer(Modifier.weight(1f))
-            PrimaryButton(label = "Set as watch face", onClick = onSetActive)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                GhostButton(label = "Lean", onClick = onLean, color = Ink.Battery)
+                Spacer(Modifier.weight(1f))
+                PrimaryButton(
+                    label = if (sending) "Sending…" else "Install on watch",
+                    onClick = {
+                        if (sending) return@PrimaryButton
+                        onSetActive()
+                        sending = true
+                        status = "Sending to watch…"
+                        scope.launch {
+                            status = when (val result = WearSync.push(context, face)) {
+                                is SyncResult.Sent -> "On your watch: ${result.watchName}"
+                                SyncResult.NoWatch -> "No watch connected yet"
+                                SyncResult.NoPhoto -> "Could not read that photo"
+                                is SyncResult.Failed -> "Not sent — ${result.message}"
+                            }
+                            sending = false
+                        }
+                    },
+                )
+            }
+            if (status != null) {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = status ?: "",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (status?.startsWith("Not") == true || status?.contains("No watch") == true) {
+                        Ink.Muted
+                    } else {
+                        Ink.Battery
+                    },
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
         }
     }
 
@@ -304,8 +346,8 @@ private fun WatchTab(face: Face, bitmap: androidx.compose.ui.graphics.ImageBitma
             )
             Spacer(Modifier.height(10.dp))
             Text(
-                "This build styles and previews faces on the phone. Installing to the watch needs the Wear OS " +
-                    "module described in the README — nothing here silently pretends to install.",
+                "Install crops and treats this photo, then pushes it over the Wearable Data Layer to the " +
+                    "Keepsake watch face. The two complication slots there are filled from the watch's own picker.",
                 style = MaterialTheme.typography.bodySmall,
                 color = Ink.Muted,
             )

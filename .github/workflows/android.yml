@@ -21,12 +21,19 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Build debug APK
-        run: ./gradlew :app:assembleDebug --no-daemon --stacktrace
+      - name: Build debug APKs
+        run: ./gradlew :app:assembleDebug :wear:assembleDebug --no-daemon --stacktrace
 
-      - name: Upload APK
+      - name: Upload phone APK
         uses: actions/upload-artifact@v4
         with:
-          name: keepsake-debug-apk
+          name: keepsake-phone-apk
           path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+
+      - name: Upload watch APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: keepsake-watch-apk
+          path: wear/build/outputs/apk/debug/wear-debug.apk
           if-no-files-found: error

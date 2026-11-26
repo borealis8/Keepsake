@@ -3,87 +3,115 @@
 Turn a folder of photos into watch faces for a Google Pixel Watch, and keep a
 battery-first copy of the same face one tap away.
 
-This repository is the Android phone app for the **Keepsake** design: Kotlin +
-Jetpack Compose, one module, no network, no accounts. It reads a folder you pick,
-builds a dial from any photo in it, previews that dial on a round Pixel Watch
-mock, and models the battery cost of leaner copies of it.
+Two apps in one repository:
+
+- **`:app`** — the phone designer (Kotlin + Jetpack Compose, Pixel 6a and up).
+  Reads a folder you pick, builds a dial from any photo, previews it on a round
+  Pixel Watch mock, and models the battery cost of leaner copies.
+- **`:wear`** — the watch face itself (Wear OS 5.1 and below). It draws your
+  photo with the time and **two real complication slots** the wearer fills from
+  the watch's own complication picker, and it renders offline from what the phone
+  sent it.
 
 ```
-Faces  ──►  Folders  ──►  Compose  ──►  Design / Watch  ──►  Lean
+phone:  Faces ──► Folders ──► Compose ──► Design / Watch ──► Lean ──► Install on watch
+                                                                            │
+                                        Wearable Data Layer  /keepsake/face  │
+                                                                            ▼
+watch:                                             Keepsake watch face (canvas)
 ```
 
-## Install on a Pixel 6a
+## Install
 
-**Option A — build here and sideload**
+**Phone (Pixel 6a)**
 
 ```bash
 ./gradlew :app:assembleDebug
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-The debug APK is `app/build/outputs/apk/debug/app-debug.apk`. Android 11+ will
-ask you to allow installing from your file manager or browser if you copy the
-APK to the phone instead of using `adb`.
+Or push to GitHub and download the `keepsake-debug-apk` artifact from the run, or
+open the folder in Android Studio and Run. Android will ask you to allow installs
+from the app you downloaded it with.
 
-**Option B — build on GitHub, download the APK on the phone**
+**Watch (Pixel Watch)**
 
-1. Push this folder as its own repository.
-2. The included workflow (`.github/workflows/android.yml`) builds the debug APK
-   on every push to `main`.
-3. On the phone, open the run's **Artifacts → keepsake-debug-apk** zip, unzip it,
-   tap the APK, and allow install from that app.
+```bash
+./gradlew :wear:assembleDebug
+adb connect <watch-ip>:5555          # Wireless debugging on the watch
+adb install -r wear/build/outputs/apk/debug/wear-debug.apk
+```
 
-**Option C — Android Studio**
+Then on the watch: **Settings → Display → Watch face → Keepsake**. Both APKs use
+the same application id (`com.keepsake`) because Wearable Data Layer data is
+private to the package: the phone can only talk to the watch face if they match.
 
-Open this folder, let Gradle sync, press Run with the Pixel 6a selected.
+Requirements: JDK 17+, Android SDK platform 34 (compileSdk 34, minSdk 30, which
+covers Wear OS 3 through 5.1). Wrapper pins Gradle 8.7, AGP 8.6.0.
 
-Requirements: JDK 17+, Android SDK platform 34 (compileSdk 34, minSdk 30). The
-wrapper pins Gradle 8.7 and the project uses AGP 8.6.0.
+## How the install actually works
+
+Facer and friends work the same way: the phone is the editor, and the watch runs a
+face that can draw anything.
+
+1. `WearSync` crops the photo to the dial (zoom + focus), applies the treatment
+   colour matrix, scales it to 480 px, optionally drops it to two bits per
+   channel, and encodes one PNG.
+2. That PNG goes up as an **Asset** beside a small **DataMap** (hand colour, first
+   complication, lean switches) on path `/keepsake/face`.
+3. `KeepsakeDataListener` on the watch writes both into app storage, so the face
+   keeps working when the phone is away.
+4. `KeepsakeWatchFaceService` renders the photo, the time, and two
+   `ComplicationSlot`s. The wearer picks what fills them — steps, battery, heart
+   rate, date — from the system complication picker; the phone's first selected
+   complication is applied as the default.
+
+The Lean switches are wired to the watch, not just the model: dim or black
+ambient dial, a 15-second redraw interval when minute-resolution time is on, and
+the reduced-colour photo.
 
 ## What works today
 
-- **Faces** — the active face with a live dial preview, the faces you built, and
-  the folder shortcut.
-- **Folders** — the system folder picker (Storage Access Framework, read-only, no
-  storage permission), a photo grid, and the "new photos become faces" preference.
-- **Compose** — layout (Full bleed / Window / Dial), photo treatment
-  (Full / Dim / Bloom / Mono), hand colour, zoom, tap-to-refocus, up to three
-  complications, ambient preview.
-- **Face detail** — Design and Watch tabs, per-face editing, delete.
-- **Lean** — projected battery use, four levers with their own saving, three
-  saved iterations of the same face, and an "installed" state per face.
+- **Faces / Folders / Compose / Detail / Lean** — folder picker (SAF, read-only,
+  no storage permission), photo grid, layout (Full bleed / Window / Dial),
+  treatment (Full / Dim / Bloom / Mono), hand colour, zoom, tap-to-refocus,
+  complications, ambient preview, per-face editing and delete.
+- **Install on watch** — pushes the flattened face over the data layer and reports
+  what happened ("On your watch: Pixel Watch", "No watch connected yet", or the
+  error). The Lean tab installs its own version the same way.
+- **Watch face** — photo dial, digital time, date, two complication slots,
+  ambient mode with a battery-first render, second-level time when
+  minute-resolution is off.
 - Faces, the active face and the folder grant persist in `filesDir/keepsake.json`.
 
 ## What this build does not do
 
-- **It does not install a watch face on the watch.** A Wear OS companion module
-  (and a Watch Face Format package, or a canvas `WatchFaceService` for Wear OS
-  3–5.1) is the next step; the Watch tab says so in the app rather than
-  pretending.
+- **Nothing here has run on a watch yet.** The phone app and the watch face both
+  compile and package, and the watch APK's manifest declares the wallpaper
+  service, `BIND_WALLPAPER`, the `WATCH_FACE` category and its preview, but there
+  is no watch or watch emulator in this environment, so the rendering, the
+  complication picker and the phone→watch transfer are unverified.
+- **Not Play-publishable as-is.** Google requires new watch face listings to be
+  Watch Face Format packages (XML only, no code), which cannot paint a user photo
+  before WFF v4 / Wear OS 6. This canvas face is for sideloading your own watch,
+  which is what the design targets.
 - **Folders are not watched in the background.** The auto-face preference is
-  stored and applied when you open the folder; there is no periodic worker.
+  stored and applied when you open the folder.
 - **Battery numbers are a model, not a measurement.** They come from the four
-  switches, calibrated to the design's 4.2% full-face figure. A real build would
-  replace them with data reported by the watch.
-
-## Design notes carried into the code
-
-- Wear OS 5.1 is Watch Face Format v3; user-picked photos on the watch only
-  arrive in WFF v4 (Wear OS 6). Keeping the photo on the phone is what makes one
-  app work on 5.1 and below.
-- Lean is a deliberately small tab in the nav, not a fifth equal destination.
-- True-black surfaces, warm sand primary, sage battery accent, 44 dp minimum
-  touch targets, one primary action per screen.
+  switches, calibrated to the design's 4.2% full-face figure.
 
 ## Layout
 
 ```
 app/src/main/java/com/keepsake/
   MainActivity.kt        activity, routes, app shell
-  data/                  models, JSON store, SAF folder reading
+  data/                  models, JSON store, SAF folder reading, WearSync
   ui/                    screens, nav, design-system pieces
-  ui/WatchPreview.kt     the dial renderer (photo + time + complications)
-  ui/theme/Theme.kt      palette and type scale
+  ui/WatchPreview.kt     the phone-side dial renderer
+wear/src/main/java/com/keepsake/wear/
+  KeepsakeWatchFaceService.kt   the face, its renderer and complication slots
+  FaceConfig.kt                 settings model + on-watch cache
+  KeepsakeDataListener.kt       receives photo + settings from the phone
 ```
 
 ## Licence

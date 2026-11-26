@@ -26,16 +26,21 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.keepsake.data.Face
 import com.keepsake.data.LeanConfig
+import com.keepsake.data.SyncResult
+import com.keepsake.data.WearSync
 import com.keepsake.ui.theme.Ink
+import kotlinx.coroutines.launch
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -45,7 +50,10 @@ fun LeanScreen(
     onBack: () -> Unit,
     onUpdate: (Face) -> Unit,
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var installed by remember(face.id) { mutableStateOf(face.leanInstalled) }
+    var status by remember(face.id) { mutableStateOf<String?>(null) }
     val lean = face.lean
     val daily = lean.projectedDaily()
     val savingPct = ((lean.savings / LeanConfig.FULL_DAILY) * 100).roundToInt()
@@ -148,8 +156,8 @@ fun LeanScreen(
             )
             Spacer(Modifier.height(8.dp))
             ToggleRow(
-                title = "16-colour photo layer",
-                subtitle = "Photo is stored dithered, so less to draw",
+                title = "Reduced-colour photo",
+                subtitle = "Stored at a lower colour depth, so less to draw",
                 checked = lean.sixteenColour,
                 onCheckedChange = { onUpdate(face.copy(lean = lean.copy(sixteenColour = it))) },
                 delta = "−0.4%",
@@ -157,12 +165,12 @@ fun LeanScreen(
             )
             Spacer(Modifier.height(8.dp))
             ToggleRow(
-                title = "No tilt-to-wake fade",
-                subtitle = "Skips the animation on wrist raise",
-                checked = lean.noTiltFade,
-                onCheckedChange = { onUpdate(face.copy(lean = lean.copy(noTiltFade = it))) },
+                title = "Black ambient dial",
+                subtitle = "No photo in ambient; only the time lights up",
+                checked = lean.flatAmbient,
+                onCheckedChange = { onUpdate(face.copy(lean = lean.copy(flatAmbient = it))) },
                 delta = "−0.4%",
-                deltaMuted = !lean.noTiltFade,
+                deltaMuted = !lean.flatAmbient,
             )
 
             Spacer(Modifier.height(20.dp))
@@ -190,15 +198,25 @@ fun LeanScreen(
             PrimaryButton(
                 label = if (installed) "Lean installed" else "Install lean version",
                 onClick = {
+                    val next = face.copy(leanInstalled = true)
                     installed = true
-                    onUpdate(face.copy(leanInstalled = true))
+                    onUpdate(next)
+                    status = "Sending to watch…"
+                    scope.launch {
+                        status = when (val result = WearSync.push(context, next)) {
+                            is SyncResult.Sent -> "On your watch: ${result.watchName}"
+                            SyncResult.NoWatch -> "No watch connected yet"
+                            SyncResult.NoPhoto -> "Could not read that photo"
+                            is SyncResult.Failed -> "Not sent — ${result.message}"
+                        }
+                    }
                 },
             )
             Spacer(Modifier.height(8.dp))
             Text(
-                text = "Swaps in place. Your full face stays one tap away.",
+                text = status ?: "Swaps in place. Your full face stays one tap away.",
                 style = MaterialTheme.typography.bodySmall,
-                color = Ink.Muted,
+                color = if (status == null) Ink.Muted else Ink.Battery,
                 textAlign = TextAlign.Center,
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -276,6 +294,6 @@ private fun BatteryBar(label: String, value: Double, max: Double, color: Color, 
 }
 
 private fun countOn(config: LeanConfig): Int =
-    listOf(config.dimAmbient, config.minuteHands, config.sixteenColour, config.noTiltFade).count { it }
+    listOf(config.dimAmbient, config.minuteHands, config.sixteenColour, config.flatAmbient).count { it }
 
 private fun format(value: Double): String = String.format(Locale.US, "%.1f", value)
