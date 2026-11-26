@@ -93,6 +93,8 @@ class KeepsakeWatchFaceService : WatchFaceService() {
             config,
             complicationSlotsManager,
             FaceCache.photoFile(this),
+            FaceCache.configFile(this),
+            applicationContext,
         )
         return WatchFace(WatchFaceType.DIGITAL, renderer)
     }
@@ -109,22 +111,26 @@ private class PhotoFaceRenderer(
     surfaceHolder: SurfaceHolder,
     currentUserStyleRepository: CurrentUserStyleRepository,
     watchState: WatchState,
-    private val config: FaceConfig,
+    initialConfig: FaceConfig,
     private val slots: ComplicationSlotsManager,
     private val photoFile: java.io.File,
+    private val configFile: java.io.File,
+    private val context: Context,
 ) : Renderer.CanvasRenderer2<Renderer.SharedAssets>(
     surfaceHolder,
     currentUserStyleRepository,
     watchState,
     CanvasType.HARDWARE,
-    // Minute-only faces are told to redraw once a minute and a bit; this is the
-    // real battery lever behind the Lean tab's "minute-resolution time".
-    if (config.minuteResolution) 15_000L else 1_000L,
+    // Minute-only faces redraw on the system's minute tick; asking for a
+    // sub-minute interval here would be both wasteful and late at the rollover.
+    if (initialConfig.minuteResolution) 60_000L else 1_000L,
     clearWithBackgroundTintBeforeRenderingHighlightLayer = false,
 ) {
 
     private var photo: Bitmap? = null
     private var photoStamp = -1L
+    private var config: FaceConfig = initialConfig
+    private var configStamp = initialConfig.updatedAt
 
     private val timePaint = Paint().apply {
         isAntiAlias = true
@@ -140,13 +146,34 @@ private class PhotoFaceRenderer(
     private val bitmapPaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
     private val scrimPaint = Paint()
 
+    // Built once: this renderer runs up to once a second for the life of the face.
+    private val timeFormat = DateTimeFormatter.ofPattern("H:mm", Locale.getDefault())
+    private val secondsFormat = DateTimeFormatter.ofPattern("H:mm:ss", Locale.getDefault())
+    private val dateFormat = DateTimeFormatter.ofPattern("EEE d", Locale.getDefault())
+
     private fun photo(): Bitmap? {
         val stamp = photoFile.lastModified()
         if (stamp != photoStamp) {
             photoStamp = stamp
-            photo = if (stamp > 0L) BitmapFactory.decodeFile(photoFile.absolutePath) else null
+            val previous = photo
+            photo = if (stamp > 0L) {
+                runCatching { BitmapFactory.decodeFile(photoFile.absolutePath) }.getOrNull()
+            } else {
+                null
+            }
+            if (previous !== photo) previous?.recycle()
         }
         return photo
+    }
+
+    /** A new push from the phone can change colours and ambient behaviour mid-wear. */
+    private fun currentConfig(): FaceConfig {
+        val stamp = configFile.lastModified()
+        if (stamp != 0L && stamp != configStamp) {
+            configStamp = stamp
+            config = FaceCache.readConfig(context)
+        }
+        return config
     }
 
     override fun render(
@@ -156,7 +183,7 @@ private class PhotoFaceRenderer(
         sharedAssets: Renderer.SharedAssets,
     ) {
         val ambient = renderParameters.drawMode == DrawMode.AMBIENT
-        drawDial(canvas, bounds, zonedDateTime, ambient)
+        drawDial(canvas, bounds, zonedDateTime, ambient, currentConfig())
         slots.complicationSlots.values.forEach { slot ->
             slot.render(canvas, zonedDateTime, renderParameters)
         }
@@ -175,7 +202,13 @@ private class PhotoFaceRenderer(
         override fun onDestroy() = Unit
     }
 
-    private fun drawDial(canvas: Canvas, bounds: Rect, time: ZonedDateTime, ambient: Boolean) {
+    private fun drawDial(
+        canvas: Canvas,
+        bounds: Rect,
+        time: ZonedDateTime,
+        ambient: Boolean,
+        config: FaceConfig,
+    ) {
         val w = bounds.width().toFloat()
         val h = bounds.height().toFloat()
         val cx = w / 2f
@@ -215,16 +248,11 @@ private class PhotoFaceRenderer(
 
         datePaint.textSize = radius * 0.10f
         datePaint.color = if (ambient) Color.rgb(126, 122, 116) else Color.rgb(246, 241, 233)
-        canvas.drawText(
-            time.format(DateTimeFormatter.ofPattern("EEE d", Locale.getDefault())).uppercase(Locale.getDefault()),
-            cx,
-            cy - radius * 0.22f,
-            datePaint,
-        )
+        canvas.drawText(time.format(dateFormat), cx, cy - radius * 0.22f, datePaint)
 
         timePaint.textSize = radius * 0.50f
         timePaint.color = if (ambient) Color.rgb(150, 145, 138) else config.handColor
-        val label = time.format(DateTimeFormatter.ofPattern(if (config.minuteResolution) "H:mm" else "H:mm:ss"))
+        val label = time.format(if (config.minuteResolution) timeFormat else secondsFormat)
         canvas.drawText(label, cx, cy + radius * 0.36f, timePaint)
     }
 }

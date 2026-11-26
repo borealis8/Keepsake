@@ -29,6 +29,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -45,7 +46,7 @@ import com.keepsake.ui.theme.Ink
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-private const val MAX_TILES = 60
+private const val MAX_TILES = 36
 
 @Composable
 fun FoldersScreen(
@@ -56,8 +57,10 @@ fun FoldersScreen(
     val context = LocalContext.current
     var photos by remember { mutableStateOf<List<PhotoRef>>(emptyList()) }
     var loading by remember { mutableStateOf(false) }
+    // Retry changes this key because re-setting the same folder URI is a no-op.
+    var reload by remember { mutableIntStateOf(0) }
 
-    LaunchedEffect(store.folderUri) {
+    LaunchedEffect(store.folderUri, reload) {
         val uri = store.folderUri
         if (uri == null) {
             photos = emptyList()
@@ -173,7 +176,7 @@ fun FoldersScreen(
                             color = Ink.Muted,
                             modifier = Modifier.weight(1f),
                         )
-                        SecondaryButton("Retry", onClick = { store.setFolder(store.folderUri, store.folderName) })
+                        SecondaryButton("Retry", onClick = { reload++ })
                     }
                 } else {
                     photos.take(MAX_TILES).chunked(3).forEach { row ->

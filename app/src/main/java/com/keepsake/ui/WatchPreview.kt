@@ -214,7 +214,7 @@ private fun DrawScope.drawPhoto(
     target: Rect,
     ambient: Boolean,
 ) {
-    if (photo == null) {
+    if (photo == null || photo.width <= 0 || photo.height <= 0) {
         drawRect(Ink.Surface2, topLeft = target.topLeft, size = target.size)
         return
     }
@@ -222,12 +222,15 @@ private fun DrawScope.drawPhoto(
     val height = photo.height.toFloat()
     val zoom = face.zoom.coerceIn(1f, 3f)
     val side = (minOf(width, height) / zoom).coerceAtLeast(1f)
-    val left = ((width - side).coerceAtLeast(0f) * face.focusX.coerceIn(0f, 1f)).roundToInt()
-    val top = ((height - side).coerceAtLeast(0f) * face.focusY.coerceIn(0f, 1f)).roundToInt()
+    // A 1-pixel-wide photo would round the source rect to zero and throw inside drawImage.
+    val srcW = side.roundToInt().coerceIn(1, photo.width)
+    val srcH = side.roundToInt().coerceIn(1, photo.height)
+    val left = ((width - srcW).coerceAtLeast(0f) * face.focusX.coerceIn(0f, 1f)).roundToInt()
+    val top = ((height - srcH).coerceAtLeast(0f) * face.focusY.coerceIn(0f, 1f)).roundToInt()
     drawImage(
         image = photo,
         srcOffset = IntOffset(left, top),
-        srcSize = IntSize(side.roundToInt(), side.roundToInt()),
+        srcSize = IntSize(srcW, srcH),
         dstOffset = IntOffset(target.left.roundToInt(), target.top.roundToInt()),
         dstSize = IntSize(target.width.roundToInt(), target.height.roundToInt()),
         alpha = if (ambient) 0.4f else 1f,

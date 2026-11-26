@@ -56,8 +56,8 @@ face that can draw anything.
 
 1. `WearSync` crops the photo to the dial (zoom + focus), applies the treatment
    colour matrix, scales it to 480 px, optionally drops it to two bits per
-   channel, and encodes one PNG.
-2. That PNG goes up as an **Asset** beside a small **DataMap** (hand colour, first
+   channel, and encodes one JPEG at about 50 KB.
+2. That image goes up as an **Asset** beside a small **DataMap** (hand colour, first
    complication, lean switches) on path `/keepsake/face`.
 3. `KeepsakeDataListener` on the watch writes both into app storage, so the face
    keeps working when the phone is away.
@@ -67,7 +67,7 @@ face that can draw anything.
    complication is applied as the default.
 
 The Lean switches are wired to the watch, not just the model: dim or black
-ambient dial, a 15-second redraw interval when minute-resolution time is on, and
+ambient dial, minute-tick redraws when minute-resolution time is on, and
 the reduced-colour photo.
 
 ## What works today
@@ -83,6 +83,15 @@ the reduced-colour photo.
   ambient mode with a battery-first render, second-level time when
   minute-resolution is off.
 - Faces, the active face and the folder grant persist in `filesDir/keepsake.json`.
+
+## Checks run
+
+The phone APK was installed and driven on an API 35 emulator (Pixel-class
+1080×2400): cold launch, Faces, Detail with a decoded photo in the dial, the Lean
+tab, a Lean install, and an "Install on watch" attempt all rendered and returned
+without a single entry in the crash log. That emulator has no Wear OS app, so the
+install correctly reported *"Open the Wear OS app on this phone, then try again"*
+and logged the underlying `Wearable.API is not available` exception.
 
 ## What this build does not do
 

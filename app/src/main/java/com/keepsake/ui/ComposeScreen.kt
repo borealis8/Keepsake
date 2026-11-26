@@ -17,7 +17,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -41,6 +41,7 @@ import com.keepsake.data.FaceLayout
 import com.keepsake.data.PhotoRef
 import com.keepsake.data.Treatment
 import com.keepsake.ui.theme.Ink
+import java.util.Locale
 import java.util.UUID
 
 private val HAND_COLORS = listOf(
@@ -81,7 +82,7 @@ fun ComposeScreen(
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onBack) {
-                    Icon(Icons.Filled.ArrowBack, contentDescription = "Back", tint = Ink.Text)
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Ink.Text)
                 }
                 Text("New face", style = MaterialTheme.typography.titleLarge, color = Ink.Text)
             }
@@ -256,7 +257,7 @@ private fun LayoutTab(
                     .padding(horizontal = 12.dp),
             )
             Text(
-                text = String.format("%.1f×", draft.zoom),
+                text = String.format(Locale.US, "%.1f×", draft.zoom),
                 style = MaterialTheme.typography.bodySmall,
                 color = Ink.Text,
             )

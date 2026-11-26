@@ -8,6 +8,9 @@ import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
 import android.graphics.Paint
 import android.graphics.Rect
+import android.util.Log
+import com.google.android.gms.common.ConnectionResult
+import com.google.android.gms.common.GoogleApiAvailability
 import com.google.android.gms.wearable.Asset
 import com.google.android.gms.wearable.PutDataMapRequest
 import com.google.android.gms.wearable.Wearable
@@ -36,21 +39,32 @@ sealed interface SyncResult {
 object WearSync {
     const val PATH = "/keepsake/face"
 
-    private const val SIZE = 480
+    private const val TAG = "KeepsakeSync"
+    private const val SIZE = 400
 
     suspend fun push(context: Context, face: Face): SyncResult = withContext(Dispatchers.IO) {
+        val availability = GoogleApiAvailability.getInstance()
+            .isGooglePlayServicesAvailable(context)
+        if (availability != ConnectionResult.SUCCESS) {
+            return@withContext SyncResult.Failed("Google Play services isn't available on this phone")
+        }
+
         val nodes = try {
             Wearable.getNodeClient(context).connectedNodes.await()
         } catch (error: Exception) {
-            return@withContext SyncResult.Failed("Google Play services isn't available")
+            // The Wearable API needs the Wear OS app's background services.
+            Log.w(TAG, "Could not list watch nodes", error)
+            return@withContext SyncResult.Failed("Open the Wear OS app on this phone, then try again")
         }
         if (nodes.isEmpty()) return@withContext SyncResult.NoWatch
 
         val source = Photos.decode(context, face.photoUri, SIZE)
             ?: return@withContext SyncResult.NoPhoto
         val flattened = flatten(source, face)
+        // JPEG, not PNG: the data layer is a Bluetooth channel and a 400 px photo
+        // encoded as PNG runs to hundreds of kilobytes, which can fail or crawl.
         val bytes = ByteArrayOutputStream().use { out ->
-            flattened.compress(Bitmap.CompressFormat.PNG, 100, out)
+            flattened.compress(Bitmap.CompressFormat.JPEG, 85, out)
             out.toByteArray()
         }
         flattened.recycle()
