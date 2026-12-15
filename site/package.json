@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc --noEmit && vite build",
+    "build": "node scripts/apk-meta.mjs --check && tsc --noEmit && vite build",
     "preview": "vite preview",
     "lint": "eslint .",
     "apk:meta": "node scripts/apk-meta.mjs"
