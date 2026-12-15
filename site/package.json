@@ -8,7 +8,8 @@
     "build": "node scripts/apk-meta.mjs --check && tsc --noEmit && vite build",
     "preview": "vite preview",
     "lint": "eslint .",
-    "apk:meta": "node scripts/apk-meta.mjs"
+    "apk:meta": "node scripts/apk-meta.mjs",
+    "apk:publish": "node scripts/publish.mjs && node scripts/apk-meta.mjs && npm run build"
   },
   "dependencies": {
     "react": "^18.3.1",
