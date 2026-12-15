@@ -1,3 +1,5 @@
+import java.time.Instant
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -60,6 +62,29 @@ android {
         }
     }
 }
+
+/**
+ * The APK's compile time, written beside it as one ISO-8601 line.
+ *
+ * Every zip entry in a gradle-built APK carries the same placeholder date, so the
+ * archive cannot say when it was built, and the file's own timestamp moves with
+ * every copy. This file is copied along with the APK instead, so the date the
+ * site publishes is the time this APK was produced and a copy cannot change it.
+ *
+ * The APK is an input, so a build that changes nothing keeps the old stamp: the
+ * date belongs to the bytes, not to the last time gradle was asked.
+ */
+val writeBuildStamp by tasks.registering {
+    val apk = layout.buildDirectory.file("outputs/apk/release/app-release.apk")
+    val stamp = layout.buildDirectory.file("outputs/apk/release/app-release.built")
+    inputs.file(apk)
+    outputs.file(stamp)
+    doLast {
+        stamp.get().asFile.writeText(Instant.now().toString() + "\n")
+    }
+}
+
+tasks.matching { it.name == "assembleRelease" }.configureEach { finalizedBy(writeBuildStamp) }
 
 dependencies {
     implementation("androidx.core:core-ktx:1.13.1")

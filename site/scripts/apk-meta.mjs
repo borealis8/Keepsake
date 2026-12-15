@@ -1,7 +1,6 @@
 #!/usr/bin/env node
 /**
- * Writes the APK's size, sha256 and build date into the two files that publish
- * them, so the numbers the page claims always match the file the site serves.
+ * Keeps the APK's size, sha256 and build date in the two files that publish them.
  *
  *   node scripts/apk-meta.mjs           write them
  *   node scripts/apk-meta.mjs --check   exit 1 if they do not match, write nothing
@@ -9,38 +8,38 @@
  * `npm run build` runs the check first, so drift fails the build instead of
  * reaching the page.
  *
- * The default APK is the one the site serves, public/keepsake-0.2.0.apk, not the
- * gradle output: a number read from a build the site does not serve would be the
- * same drift this script exists to stop.
+ * Both files describe public/keepsake-0.2.0.apk, the file the site serves. The
+ * date comes from public/keepsake-0.2.0.built, which the gradle build writes
+ * beside its APK and which is copied along with it: the archive carries only a
+ * placeholder date, and a file's own timestamp moves with every copy.
  */
 import { createHash } from "node:crypto";
-import { readFileSync, statSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const site = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const args = process.argv.slice(2);
-const check = args.includes("--check");
-const apkPath = resolve(site, args.find((a) => !a.startsWith("--")) ?? "public/keepsake-0.2.0.apk");
+const check = process.argv.includes("--check");
 
-const bytes = readFileSync(apkPath);
+const bytes = readFileSync(resolve(site, "public/keepsake-0.2.0.apk"));
 const size = bytes.length;
 const sha256 = createHash("sha256").update(bytes).digest("hex");
-const built = apkBuiltDate(apkPath);
 const grouped = String(size).replace(/\B(?=(\d{3})+(?!\d))/g, "_");
 
-/**
- * The day the APK file was written, as YYYY-MM-DD in UTC.
- *
- * The archive cannot answer this: every entry in a gradle-built APK carries the
- * same placeholder date (1981-01-01), and the build metadata inside it records
- * the plugin version and the git revision, not a time. The file's own date is
- * the only one there is, and it is right as long as the copy into public/
- * follows the build, which is how this site is published. UTC keeps it on the
- * same day as the deploy records.
- */
-function apkBuiltDate(path) {
-  return statSync(path).mtime.toISOString().slice(0, 10);
+let stamp;
+try {
+  stamp = readFileSync(resolve(site, "public/keepsake-0.2.0.built"), "utf8").trim();
+} catch {
+  fail("public/keepsake-0.2.0.built is missing. Copy it from app/build/outputs/apk/release/app-release.built, which the gradle build writes beside the APK.");
+}
+if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/.test(stamp)) {
+  fail(`public/keepsake-0.2.0.built is not an ISO-8601 UTC instant: ${stamp}`);
+}
+const built = stamp.slice(0, 10);
+
+function fail(message) {
+  console.error(message);
+  process.exit(1);
 }
 
 const targets = [
@@ -80,11 +79,11 @@ for (const { file, edits } of targets) {
 
 if (check) {
   if (drift.length > 0) {
-    console.error(`The APK and the page disagree (${apkPath}):\n\n${drift.join("\n\n")}\n`);
+    console.error(`The APK and the page disagree:\n\n${drift.join("\n\n")}\n`);
     console.error("Run `npm run apk:meta` to write the APK's numbers into both files.");
     process.exit(1);
   }
   console.log(`APK metadata matches: ${size} B, ${sha256}, built ${built}`);
 } else {
-  console.log(`${apkPath}\n  ${size} B  ${sha256}  built ${built}`);
+  console.log(`public/keepsake-0.2.0.apk\n  ${size} B  ${sha256}  built ${built}`);
 }
