@@ -27,20 +27,21 @@ const check = process.argv.includes("--check");
 const dataTs = resolve(site, "src/data.ts");
 const agentJson = resolve(site, "public/agent/keepsake.agent.json");
 
-// The gradle builds name their own version. If one of them disagrees with
-// apk-version.mjs, the APKs and the page would describe two releases.
-for (const [module, file] of [
-  ["app", resolve(site, "../app/build.gradle.kts")],
-  ["wear", resolve(site, "../wear/build.gradle.kts")],
+// Both Android modules read versionName from the root build.gradle.kts, which
+// reads apk-version.mjs. A hardcoded versionName would be a second place to
+// bump, so it is allowed only when it already matches.
+for (const file of [
+  resolve(site, "../app/build.gradle.kts"),
+  resolve(site, "../wear/build.gradle.kts"),
 ]) {
   if (!existsSync(file)) continue;
-  const found = readFileSync(file, "utf8").match(/versionName\s*=\s*"([^"]+)"/);
-  if (!found) fail(`${file} has no versionName to compare with apk-version.mjs.`);
-  if (found[1] !== version) {
-    fail(
-      `The ${module} module builds versionName ${found[1]}, but apk-version.mjs says ${version}. ` +
-        "Set both to the same version, then run `npm run apk:publish`.",
-    );
+  for (const [, literal] of readFileSync(file, "utf8").matchAll(/versionName\s*=\s*"([^"]+)"/g)) {
+    if (literal !== version) {
+      fail(
+        `${file} hardcodes versionName ${literal}, but apk-version.mjs says ${version}. ` +
+          "Take it from rootProject.extra[\"keepsakeVersion\"] instead.",
+      );
+    }
   }
 }
 

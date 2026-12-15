@@ -3,11 +3,12 @@
  *
  * publish.mjs copies the gradle output to the names below, and apk-meta.mjs
  * measures those files and writes their names into data.ts and the agent JSON.
- * A release is therefore one edit here, then `npm run apk:publish`.
+ * The Android build reads it too: keepsake/build.gradle.kts takes the version
+ * from the line below and both modules use it as versionName. A release is
+ * therefore one edit here, then `npm run apk:publish`.
  *
- * The gradle builds name their own version. apk-meta.mjs fails if app or wear
- * disagrees with this file, so the APKs and the page cannot describe two
- * releases.
+ * Keep the exported version on its own `export const version = ...` line: the
+ * gradle root build script reads it with a regular expression.
  */
 export const version = "0.2.0";
 
