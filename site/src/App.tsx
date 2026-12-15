@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Dial, type Frame, type Layout, type Treatment } from "./components/Dial";
 import { DialMap } from "./components/DialMap";
 import { AgentSurface } from "./components/AgentSurface";
-import { apk, frames, laneStateCopy, lanes, measurements, oled } from "./data";
+import { apk, frames, laneStateCopy, lanes, measurements, oled, wearApk } from "./data";
 
 const fmt = (n: number) => n.toLocaleString("en-GB");
 
@@ -128,6 +128,21 @@ export default function App() {
               <a className="btn btn--primary" href={`/${apk.file}`} download={apk.file}>
                 Download Keepsake APK
               </a>
+              <div className="download__wear">
+                <div className="download__meta">
+                  <span className="mono">{wearApk.file}</span>
+                  <span className="mono">{fmt(wearApk.bytes)} B</span>
+                  <span className="mono">built {wearApk.built}</span>
+                </div>
+                <p className="hash mono">sha256 {wearApk.sha256}</p>
+                <a className="btn btn--ghost" href={`/${wearApk.file}`} download={wearApk.file}>
+                  Download watch APK ({(wearApk.bytes / 1_048_576).toFixed(1)} MB)
+                </a>
+                <p className="hint">
+                  The phone APK goes on the phone and pushes the face; the watch APK goes on the
+                  watch and draws it.
+                </p>
+              </div>
               <p className="hint">
                 0.2.0 adds undo after a delete, a copy of a face, a name search in the photo
                 folder, and a warning when Android drops the folder grant.

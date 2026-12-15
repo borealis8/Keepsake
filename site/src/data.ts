@@ -7,6 +7,14 @@ export const apk = {
   built: "2026-12-15",
 };
 
+/** The watch side: the phone app pushes the face, this draws it. */
+export const wearApk = {
+  file: "keepsake-wear-0.2.0.apk",
+  bytes: 1_805_742,
+  sha256: "03b9f9e24547e9a53a0f1e1c92c9c43b9fcf631b2c9ed5e0603e3e3ad6e6018d",
+  built: "2026-12-15",
+};
+
 export type Measurement = {
   id: string;
   treatment: string;

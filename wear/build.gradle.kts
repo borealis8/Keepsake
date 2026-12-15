@@ -1,3 +1,5 @@
+import java.time.Instant
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -33,6 +35,23 @@ android {
         jvmTarget = "17"
     }
 }
+
+/**
+ * The watch APK's compile time, written beside it, for the same reason as the
+ * phone module's stamp: the archive has a placeholder date and a file timestamp
+ * moves with every copy.
+ */
+val writeBuildStamp by tasks.registering {
+    val apk = layout.buildDirectory.file("outputs/apk/release/wear-release.apk")
+    val stamp = layout.buildDirectory.file("outputs/apk/release/wear-release.built")
+    inputs.file(apk)
+    outputs.file(stamp)
+    doLast {
+        stamp.get().asFile.writeText(Instant.now().toString() + "\n")
+    }
+}
+
+tasks.matching { it.name == "assembleRelease" }.configureEach { finalizedBy(writeBuildStamp) }
 
 dependencies {
     implementation("androidx.core:core-ktx:1.13.1")

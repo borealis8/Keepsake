@@ -9,6 +9,11 @@
       "bytes": 2286233,
       "sha256": "36522f3a8c47d02729c3e3dbc039d1ee4648fd063a5b075b1c93b6d3fe0d1fa3"
     },
+    "wearApk": {
+      "file": "keepsake-wear-0.2.0.apk",
+      "bytes": 1805742,
+      "sha256": "03b9f9e24547e9a53a0f1e1c92c9c43b9fcf631b2c9ed5e0603e3e3ad6e6018d"
+    },
     "package": "com.keepsake",
     "debugPackageActivity": "com.keepsake.debug.PushFrameActivity"
   },

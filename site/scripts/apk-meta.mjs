@@ -1,62 +1,90 @@
 #!/usr/bin/env node
 /**
- * Keeps the APK's size, sha256 and build date in the two files that publish them.
+ * Keeps each APK's size, sha256 and build date in the two files that publish them.
  *
  *   node scripts/apk-meta.mjs           write them
  *   node scripts/apk-meta.mjs --check   exit 1 if they do not match, write nothing
  *
  * `npm run build` runs the check first, so drift fails the build instead of
- * reaching the page.
+ * reaching the page. The APKs are gitignored, so a fresh clone has neither: the
+ * check then says so and lets the build through.
  *
- * Both files describe public/keepsake-0.2.0.apk, the file the site serves. The
- * date comes from public/keepsake-0.2.0.built, which the gradle build writes
- * beside its APK and which is copied along with it: the archive carries only a
- * placeholder date, and a file's own timestamp moves with every copy.
+ * The numbers describe public/keepsake-0.2.0.apk (phone) and
+ * public/keepsake-wear-0.2.0.apk (watch), the files the site serves. The dates
+ * come from the .built files the gradle build writes beside its APKs and which
+ * are copied along with them: the archives carry only a placeholder date, and a
+ * file's own timestamp moves with every copy.
  */
 import { createHash } from "node:crypto";
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const site = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const check = process.argv.includes("--check");
 
-const bytes = readFileSync(resolve(site, "public/keepsake-0.2.0.apk"));
-const size = bytes.length;
-const sha256 = createHash("sha256").update(bytes).digest("hex");
-const grouped = String(size).replace(/\B(?=(\d{3})+(?!\d))/g, "_");
+const missing = ["keepsake-0.2.0.apk", "keepsake-wear-0.2.0.apk"].filter(
+  (f) => !existsSync(resolve(site, "public", f)),
+);
+if (missing.length > 0) {
+  console.log(
+    `${missing.join(" and ")} not in public/ (APKs are gitignored), so the APK check is skipped. ` +
+      "`npm run apk:publish` adds them.",
+  );
+  process.exit(0);
+}
 
-let stamp;
-try {
-  stamp = readFileSync(resolve(site, "public/keepsake-0.2.0.built"), "utf8").trim();
-} catch {
-  fail("public/keepsake-0.2.0.built is missing. Copy it from app/build/outputs/apk/release/app-release.built, which the gradle build writes beside the APK.");
+function readApk(file) {
+  const bytes = readFileSync(resolve(site, "public", file));
+  const stampName = file.replace(/\.apk$/, ".built");
+  let stamp;
+  try {
+    stamp = readFileSync(resolve(site, "public", stampName), "utf8").trim();
+  } catch {
+    fail(`public/${stampName} is missing. Copy it from the gradle output, which the build writes beside the APK.`);
+  }
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/.test(stamp)) {
+    fail(`public/${stampName} is not an ISO-8601 UTC instant: ${stamp}`);
+  }
+  return {
+    file,
+    size: bytes.length,
+    grouped: String(bytes.length).replace(/\B(?=(\d{3})+(?!\d))/g, "_"),
+    sha256: createHash("sha256").update(bytes).digest("hex"),
+    built: stamp.slice(0, 10),
+  };
 }
-if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/.test(stamp)) {
-  fail(`public/keepsake-0.2.0.built is not an ISO-8601 UTC instant: ${stamp}`);
-}
-const built = stamp.slice(0, 10);
 
-function fail(message) {
-  console.error(message);
-  process.exit(1);
-}
+const phone = readApk("keepsake-0.2.0.apk");
+const wear = readApk("keepsake-wear-0.2.0.apk");
+
+const dataPattern = (name) =>
+  new RegExp(
+    `export const ${name} = \\{\\r?\\n  file: "[^"]+",\\r?\\n  bytes: [0-9_]+,?\\r?\\n  sha256: "[0-9a-f]{64}",\\r?\\n  built: "[0-9]{4}-[0-9]{2}-[0-9]{2}",\\r?\\n\\};`,
+  );
+const dataBlock = (name, a) =>
+  `export const ${name} = {\n  file: "${a.file}",\n  bytes: ${a.grouped},\n  sha256: "${a.sha256}",\n  built: "${a.built}",\n};`;
+
+const agentPattern = (key) =>
+  new RegExp(
+    `"${key}": \\{\\r?\\n      "file": "[^"]+",\\r?\\n      "bytes": [0-9]+,\\r?\\n      "sha256": "[0-9a-f]{64}"\\r?\\n    \\}`,
+  );
+const agentBlock = (key, a) =>
+  `"${key}": {\n      "file": "${a.file}",\n      "bytes": ${a.size},\n      "sha256": "${a.sha256}"\n    }`;
 
 const targets = [
   {
     file: resolve(site, "src/data.ts"),
     edits: [
-      // Two spaces of indent, so assetBytes in the measurement table is not hit.
-      [/^ {2}bytes: [0-9_]+,$/m, `  bytes: ${grouped},`],
-      [/sha256: "[0-9a-f]{64}"/, `sha256: "${sha256}"`],
-      [/^ {2}built: "[0-9]{4}-[0-9]{2}-[0-9]{2}",$/m, `  built: "${built}",`],
+      [dataPattern("apk"), dataBlock("apk", phone)],
+      [dataPattern("wearApk"), dataBlock("wearApk", wear)],
     ],
   },
   {
     file: resolve(site, "public/agent/keepsake.agent.json"),
     edits: [
-      [/"bytes": [0-9]+/, `"bytes": ${size}`],
-      [/"sha256": "[0-9a-f]{64}"/, `"sha256": "${sha256}"`],
+      [agentPattern("apk"), agentBlock("apk", phone)],
+      [agentPattern("wearApk"), agentBlock("wearApk", wear)],
     ],
   },
 ];
@@ -64,26 +92,44 @@ const targets = [
 const drift = [];
 for (const { file, edits } of targets) {
   let text = readFileSync(file, "utf8");
+  // The files are checked out with CRLF on Windows and LF elsewhere; keep whichever.
+  const crlf = text.includes("\r\n");
   for (const [pattern, replacement] of edits) {
     const found = text.match(pattern);
     if (!found) throw new Error(`${file}: nothing matched ${pattern}`);
-    if (found[0] === replacement) continue;
+    const want = crlf ? replacement.replace(/\n/g, "\r\n") : replacement;
+    if (found[0] === want) continue;
     if (check) {
-      drift.push(`${file}\n  has  ${found[0].trim()}\n  APK  ${replacement.trim()}`);
+      const pick = (s) =>
+        s
+          .split("\n")
+          .filter((l) => /bytes|sha256|built/.test(l))
+          .map((l) => l.trim().replace(/,$/, ""));
+      drift.push(`${file}\n  has  ${pick(found[0]).join(", ")}\n  APK  ${pick(want).join(", ")}`);
       continue;
     }
-    text = text.replace(pattern, replacement);
+    text = text.replace(pattern, want);
   }
   if (!check) writeFileSync(file, text);
 }
 
+function fail(message) {
+  console.error(message);
+  process.exit(1);
+}
+
 if (check) {
   if (drift.length > 0) {
-    console.error(`The APK and the page disagree:\n\n${drift.join("\n\n")}\n`);
-    console.error("Run `npm run apk:meta` to write the APK's numbers into both files.");
+    console.error(`The APKs and the page disagree:\n\n${drift.join("\n\n")}\n`);
+    console.error("Run `npm run apk:meta` to write the APKs' numbers into both files.");
     process.exit(1);
   }
-  console.log(`APK metadata matches: ${size} B, ${sha256}, built ${built}`);
+  console.log(
+    `APK metadata matches:\n  phone ${phone.size} B ${phone.sha256} built ${phone.built}\n  watch ${wear.size} B ${wear.sha256} built ${wear.built}`,
+  );
 } else {
-  console.log(`public/keepsake-0.2.0.apk\n  ${size} B  ${sha256}  built ${built}`);
+  console.log(
+    `public/${phone.file}\n  ${phone.size} B  ${phone.sha256}  built ${phone.built}\n` +
+      `public/${wear.file}\n  ${wear.size} B  ${wear.sha256}  built ${wear.built}`,
+  );
 }

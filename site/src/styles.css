@@ -972,6 +972,10 @@ legend {
   max-width: 52ch;
 }
 
+.download__wear {
+  margin-top: 26px;
+}
+
 .download__limits {
   background: var(--ink-2);
   border: 1px solid var(--line);
