@@ -1,0 +1,51 @@
+#!/usr/bin/env node
+/**
+ * Writes the APK's size and sha256 into the two files that publish them, so the
+ * numbers the page claims always match the file the site serves.
+ *
+ *   node scripts/apk-meta.mjs [apk]
+ *
+ * The default APK is the one the site serves, public/keepsake-0.2.0.apk, not the
+ * gradle output: a number read from a build the site does not serve would be the
+ * same drift this script exists to stop.
+ */
+import { createHash } from "node:crypto";
+import { readFileSync, writeFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const site = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const apkPath = resolve(site, process.argv[2] ?? "public/keepsake-0.2.0.apk");
+
+const bytes = readFileSync(apkPath);
+const size = bytes.length;
+const sha256 = createHash("sha256").update(bytes).digest("hex");
+const grouped = String(size).replace(/\B(?=(\d{3})+(?!\d))/g, "_");
+
+const targets = [
+  {
+    file: resolve(site, "src/data.ts"),
+    edits: [
+      // Two spaces of indent, so assetBytes in the measurement table is not hit.
+      [/^ {2}bytes: [0-9_]+,$/m, `  bytes: ${grouped},`],
+      [/sha256: "[0-9a-f]{64}"/, `sha256: "${sha256}"`],
+    ],
+  },
+  {
+    file: resolve(site, "public/agent/keepsake.agent.json"),
+    edits: [
+      [/"bytes": [0-9]+/, `"bytes": ${size}`],
+      [/"sha256": "[0-9a-f]{64}"/, `"sha256": "${sha256}"`],
+    ],
+  },
+];
+
+for (const { file, edits } of targets) {
+  let text = readFileSync(file, "utf8");
+  for (const [pattern, replacement] of edits) {
+    if (!pattern.test(text)) throw new Error(`${file}: nothing matched ${pattern}`);
+    text = text.replace(pattern, replacement);
+  }
+  writeFileSync(file, text);
+  console.log(`${file}\n  ${size} B  ${sha256}`);
+}
