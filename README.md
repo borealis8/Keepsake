@@ -9,9 +9,10 @@ Two apps in one repository:
   Reads a folder you pick, builds a dial from any photo, previews it on a round
   Pixel Watch mock, and models the battery cost of leaner copies.
 - **`:wear`** — the watch face itself (Wear OS 5.1 and below). It draws your
-  photo with the time and **two real complication slots** the wearer fills from
-  the watch's own complication picker, and it renders offline from what the phone
-  sent it.
+  photo with the time and **up to seven real complication lanes** the wearer fills from
+  the watch's own complication picker, drawn without the stock box or border so
+  they sit on the photo rather than on a plate inside it. It renders offline
+  from what the phone sent it.
 
 ```
 phone:  Faces ──► Folders ──► Compose ──► Design / Watch ──► Lean ──► Install on watch
@@ -28,7 +29,7 @@ so they sideload without a keystore.
 
 | APK | Debug | Release |
 | --- | --- | --- |
-| Phone (`com.keepsake`) | 52.0 MB | **1.9 MB** |
+| Phone (`com.keepsake`) | 52.0 MB | **2.2 MB** |
 | Watch (`com.keepsake`) | 11.8 MB | **1.7 MB** |
 
 ```bash
@@ -80,31 +81,163 @@ Facer and friends work the same way: the phone is the editor, and the watch runs
 face that can draw anything.
 
 1. `WearSync` crops the photo to the dial (zoom + focus), applies the treatment
-   colour matrix, scales it to 480 px, optionally drops it to two bits per
-   channel, and encodes one JPEG at about 50 KB.
+   colour matrix, scales it to 384 px, optionally drops it to two bits per
+   channel, and encodes one WebP, stepping quality and then size down until it is
+   under 92 KB. The Data Layer rejects a data item, asset included, over 100 KB
+   outright, so the ceiling is the transfer's own limit rather than a preference:
+   a busy frame steps down in size until it fits instead of failing to send.
 2. That image goes up as an **Asset** beside a small **DataMap** (hand colour, first
    complication, lean switches) on path `/keepsake/face`.
 3. `KeepsakeDataListener` on the watch writes both into app storage, so the face
    keeps working when the phone is away.
-4. `KeepsakeWatchFaceService` renders the photo, the time, and two
-   `ComplicationSlot`s. The wearer picks what fills them — steps, battery, heart
-   rate, date — from the system complication picker; the phone's first selected
-   complication is applied as the default.
+4. `KeepsakeWatchFaceService` renders the photo, the time, and seven
+   `ComplicationSlot`s — one across the top, a pair beside the date, then two
+   rows of two under the digits, so a face can carry weather, battery, steps,
+   sunset and an icon lane at once. Each lane accepts short text, long text, a
+   ranged value, an icon or a small image, because a lane that accepts only
+   short text goes blank on a provider that answers with an icon. The wearer picks what fills each one from the system
+   complication picker (this watch lists 47 providers); the phone's picks are
+   applied to the lanes in order as the defaults. The phone offers fifteen:
+   steps, battery, date, day, weather, next event, sunrise, world clock, alarm,
+   timer, notifications, app shortcut, moon phase, Gemini and media.
+   `LaneRouting` is the one table that turns a saved name into a source: a
+   system lane names a system data source, an app lane names that app's
+   complication provider and the type that provider declares. Wear OS stores a
+   slot's source against its slot id and 1.2.1 exposes no API to rebind one, and
+   it enumerates a face's slots only when the face starts: so the ids are the
+   dial's positions (`500 + index`), one slot built for each of the seven on
+   every start. A lane the phone adds later lands in the slot its position always
+   had and draws at once, instead of having no slot at all — name-keyed ids were
+   tried, and a newly named lane could not be drawn or reported, which is five
+   lanes on the phone and two on the wrist. What a position keeps is its binding:
+   name a different app there and the old one stays until it is picked on the
+   wrist or the face is applied again.
+   The type matters as much as the provider — media and assistant declare
+   LONG_TEXT and no SHORT_TEXT — because a default type a provider does not
+   declare is never seeded. Pinning (`setFixedComplicationDataSource`) is **per
+   lane and off by default**, turned on in the face's Complications list: pinned,
+   the wrist cannot repoint the lane, which is the only way the name stays true
+   once the wearer edits it. Unpinned, the name is only the source the slot
+   starts with, and the wearer can change it on the watch. Weather has no
+   fallback source: a watch without the weather app leaves that lane empty and
+   reporting why, instead of borrowing sunrise and sunset; the clock app's lanes
+   keep the date behind them. The drawable's background and border are stripped,
+   so a complication reads as icon plus value on the photo instead of a box with
+   the value inside it. Defaults and pins are built when the face starts, so a
+   new lane list or a fresh pin takes effect the next time the face is applied
+   (or the watch reboots); the report's `match` field marks any lane answering
+   with an app other than the one its name asks for, pinned or not, and `pinned`
+   says whether that is a fault or the wearer's own pick on the wrist. A lane
+   changed on the watch itself applies immediately.
 
 The Lean switches are wired to the watch, not just the model: dim or black
 ambient dial, minute-tick redraws when minute-resolution time is on, and
 the reduced-colour photo.
+
+## The site
+
+`site/` is a Vite + React page that shows the app in action without a phone: the
+exported frames, the measured numbers, an interactive dial built from those same
+exports, a lane table in the order the restored face uses (Steps, Gemini, Media,
+Weather, Battery, Sunrise) with the wrist-side method for binding the two
+provider lanes and the per-lane pin that fixes one to its app, and an agent
+surface (`site/public/agent/`) with the manifest,
+the schema and the symptom-to-evidence guide an assistant can be handed.
+
+```bash
+cd site && npm install && npm run dev     # 127.0.0.1:5180
+```
+
+`site/MASTER.md` records the visual and interaction theses the page was built
+from. The APK under `site/public/` is a copy of the release build, so rebuild
+and re-copy it before publishing; `src/data.ts` holds the byte count and sha256
+the page prints.
+
+## Comparing the pushed frame with the preview
+
+The debug build carries an exporter that renders the frame `WearSync.push` would
+send, with no watch in the loop:
+
+```bash
+./gradlew :app:assembleDebug
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+adb shell am start -n com.keepsake/.debug.PushFrameActivity --es face <face id>
+```
+
+Without `--es face` it exports the active face. `--es treatment Mono`,
+`--es layout Window` and `--ez oled true` export a variant without editing the
+saved face — useful for checking a setting the face is not currently using, or for
+comparing two settings against the same photo. **Save frame** writes to
+`Android/data/com.keepsake/files/`:
+
+| file | what it is |
+| --- | --- |
+| `push-frame.webp` | the exact asset bytes a push would send |
+| `push-frame.png` | the flattened bitmap the encoder was handed |
+| `push-frame-before-posterise.png` | the same pushed photo stopped before the posteriser: `WearSync.dialPhoto`, still continuous |
+| `preview-frame.png` | the phone's preview pipeline at 384 px: same crop, same matrix, from the 900 px decode, without the posterising or the encoding |
+
+The pushed bytes come from `WearSync.outgoingFrame`, the function `push` calls
+itself, and the pre-posterised photo from `WearSync.dialPhoto`, the function
+`outgoingFrame` runs before the posteriser, so neither can drift from a real
+push. Only the preview is built in the exporter, from the screen's decode at the
+screen's size. The status line posterises the pre-posterised photo and compares
+it with the pushed bitmap (`Bitmap.sameAs`), so a frame that stopped reproducing
+the push reads as a mismatch rather than as numbers worth measuring.
+
+The pre-posterised frame is the one to measure anything about the photo's own
+tone on: posterising collapses every channel to `0/85/170/255`, so a band like
+43–54 has no channel left to occupy in the pushed bytes and can only be inferred
+there. The status line states whether that frame posterises back into the pushed
+pixels exactly, so an exporter that stopped resembling the push says so instead
+of producing numbers that look meaningful. On the Image face it reproduces the
+push on 100.00% of channels, and the two exports differ by exactly −12 on 98.2%
+of them (the rest were already 0 and stay there).
+
+Measured at 384×384 on three variants (a dark scene, and a bright one in Full and
+Mono), every pushed frame contains exactly the four posterised levels
+`0/85/170/255` while its preview frame does not. Matching that posterisation
+brings 77–87% of pixels into agreement; of what remains, 32–66% sits within a few
+levels of a 43/128/213 band edge, and the mean signed offset is under 4 levels, so
+there is no systematic colour shift. A Window and a Full-bleed export of the same
+face are byte-identical: layout is drawn by the watch, not baked into the photo.
+
+Measured directly on the pre-posterised frame, with OLED blacks on, the crush is
+a flat −12 per channel that clamps at 0. On the Image face it moved 15.14% of
+channel values one posterise step down and none up: 25,206 channels from 85 to 0,
+18,091 from 170 to 85, 23,665 from 255 to 170 — the source values 43–54, 128–139
+and 213–224 respectively, and every channel in those three bands lands on a
+different level. A pixel at 43 and a pixel at 54 both go black; a pixel at 55
+stays at 85.
 
 ## What works today
 
 - **Faces / Folders / Compose / Detail / Lean** — folder picker (SAF, read-only,
   no storage permission), photo grid, layout (Full bleed / Window / Dial),
   treatment (Full / Dim / Bloom / Mono), hand colour, zoom, tap-to-refocus,
-  complications, ambient preview, per-face editing and delete.
-- **Install on watch** — pushes the flattened face over the data layer and reports
-  what happened ("On your watch: Pixel Watch", "No watch connected yet", or the
-  error). The Lean tab installs its own version the same way.
-- **Watch face** — photo dial, digital time, date, two complication slots,
+  complications with an optional per-lane pin to the app a lane names, ambient
+  preview, per-face editing and delete.
+- **Install on watch** — pushes the flattened face over the data layer, then asks
+  the dial what it is showing and reports both: how many lanes carry a value, and
+  which ones are waiting for a source on the wrist. The Lean tab installs its own
+  version the same way.
+- **Watch report** — the Watch tab asks the face for a lane-by-lane report at any
+  time, and every lane says why it is empty: no source picked on the wrist, the
+  provider needs a permission there, or the source is bound but has no value yet.
+  The face sends those as `live`, `needs-source`, `needs-permission` and
+  `no-data` in `/keepsake/report`, so "sent" is never mistaken for "six lanes
+     arrived" and a weather lane waiting on the watch's location is not blamed on
+   the phone. A face saved before the positional slot ids landed comes up with
+   blank lanes until the face is applied again from the watch's picker, and the
+   Watch tab says so in its own note above the report.
+- **OLED blacks** — Design → OLED blacks crushes each channel under 12/255 to
+  true black, so those pixels switch off on an OLED panel. It runs through the
+  same colour matrix in the preview and the pushed photo, so the two cannot
+  disagree, and the row reports how much of the dial is lit — the number that
+  predicts ambient drain. With Reduced-colour photo on, the watch gets four steps
+  per channel and the crush moves the edge of each step: three narrow bands drop
+  a step, the rest of the photo keeps its value.
+- **Watch face** — photo dial, digital time, date, seven complication lanes,
   ambient mode with a battery-first render, second-level time when
   minute-resolution is off.
 - Faces, the active face and the folder grant persist in `filesDir/keepsake.json`.
@@ -126,11 +259,11 @@ and logged the underlying `Wearable.API is not available` exception.
 
 ## What this build does not do
 
-- **Nothing here has run on a watch yet.** The phone app and the watch face both
-  compile and package, and the watch APK's manifest declares the wallpaper
-  service, `BIND_WALLPAPER`, the `WATCH_FACE` category and its preview, but there
-  is no watch or watch emulator in this environment, so the rendering, the
-  complication picker and the phone→watch transfer are unverified.
+- **The watch side is verified on the wrist only for the paths that were walked.**
+  The face renders, the data layer delivers photo and settings, a settings-only
+  push is recognised, and the lane report comes back with its per-lane states.
+  The window and dial layouts and the wider complication type list have not been
+  walked on the wrist: they compile and are exercised from the phone side.
 - **Not Play-publishable as-is.** Google requires new watch face listings to be
   Watch Face Format packages (XML only, no code), which cannot paint a user photo
   before WFF v4 / Wear OS 6. This canvas face is for sideloading your own watch,
@@ -146,8 +279,11 @@ and logged the underlying `Wearable.API is not available` exception.
 app/src/main/java/com/keepsake/
   MainActivity.kt        activity, routes, app shell
   data/                  models, JSON store, SAF folder reading, WearSync
+  data/PhotoFrame.kt     the dial photo: one crop, one matrix, any size
   ui/                    screens, nav, design-system pieces
   ui/WatchPreview.kt     the phone-side dial renderer
+app/src/debug/java/com/keepsake/debug/
+  PushFrameActivity.kt   exports the pushed frame + preview frame (debug only)
 wear/src/main/java/com/keepsake/wear/
   KeepsakeWatchFaceService.kt   the face, its renderer and complication slots
   FaceConfig.kt                 settings model + on-watch cache

@@ -15,11 +15,123 @@ enum class FaceLayout(val label: String) {
     Dial("Dial"),
 }
 
-/** The three slots a face can show besides the time. */
-enum class Complication(val label: String, val previewValue: String) {
+/**
+ * The watch draws this many complication lanes: one over the date, a pair
+ * beside it, and four under the time. Keep in step with FaceConfig.SLOT_COUNT
+ * on the watch.
+ */
+const val LANES = 7
+
+/**
+ * Where each lane sits on the dial, indexed by the position a face stores it in.
+ * A lane lives in the position its row is numbered, so this names the spot the
+ * watch draws that position in.
+ */
+val LANE_SLOTS = listOf(
+    "Above the date",
+    "Left of the date",
+    "Right of the date",
+    "Under the time, left",
+    "Under the time, right",
+    "Bottom row, left",
+    "Bottom row, right",
+)
+
+/** A lane's rectangle on the dial, as fractions of its width and height. */
+data class LaneBounds(val left: Float, val top: Float, val right: Float, val bottom: Float) {
+    val centerX: Float get() = (left + right) / 2f
+    val centerY: Float get() = (top + bottom) / 2f
+}
+
+/**
+ * The seven lane rectangles, in the order [LANE_SLOTS] names them. Keep in step
+ * with `slotBounds` in KeepsakeWatchFaceService: the preview draws a lane where
+ * the watch draws it, or the preview is a promise the wrist breaks.
+ */
+val LANE_BOUNDS = listOf(
+    LaneBounds(0.24f, 0.09f, 0.76f, 0.22f),
+    LaneBounds(0.13f, 0.34f, 0.37f, 0.415f),
+    LaneBounds(0.63f, 0.34f, 0.87f, 0.415f),
+    LaneBounds(0.21f, 0.72f, 0.47f, 0.79f),
+    LaneBounds(0.53f, 0.72f, 0.79f, 0.79f),
+    LaneBounds(0.24f, 0.84f, 0.47f, 0.91f),
+    LaneBounds(0.53f, 0.84f, 0.76f, 0.91f),
+)
+
+/**
+ * How the seconds read on a face that ticks every second: a ring inside the rim
+ * or a hand turning from the centre. Both draw in the numerals' own colour.
+ */
+enum class SecondsStyle(val label: String) {
+    Ring("Ring"),
+    Hand("Hand"),
+}
+
+/**
+ * What a face can put beside the time. The entry name is the key the watch
+ * matches against (it is saved in the face JSON and pushed over the data layer,
+ * so a shipped name must never change); [label] is what the phone shows, and
+ * [hint] says what the lane needs on the watch and what it shows without it,
+ * which is what a lane with no value usually turns out to be. [pinnable] marks
+ * the lanes an app fills, the only ones a pin can fix to that app.
+ */
+enum class Complication(
+    val label: String,
+    val previewValue: String,
+    val hint: String = "",
+    /**
+     * True when an app's own complication provider fills this lane, which is the
+     * only kind of lane a pin can hold: a pin fixes the slot to the app the name
+     * promises, so a system lane has nothing to fix. Pinning stays the wearer's
+     * choice per lane; it is off unless they turn it on.
+     */
+    val pinnable: Boolean = false,
+) {
     Steps("Steps", "4.8k"),
     Battery("Battery", "82%"),
-    Date("Date", "TUE"),
+    Date("Date", "29"),
+    Day("Day", "TUE"),
+    Weather(
+        label = "Weather",
+        previewValue = "18°",
+        hint = "The watch's weather app. Without it the lane waits empty.",
+        pinnable = true,
+    ),
+    NextEvent("Next event", "10:30"),
+    Sunrise("Sunrise", "7:12"),
+    WorldClock("World clock", "NYC"),
+    Alarm(
+        label = "Alarm",
+        previewValue = "6:30",
+        hint = "The watch's clock app. Without it the lane shows the date.",
+        pinnable = true,
+    ),
+    Timer(
+        label = "Timer",
+        previewValue = "0:42",
+        hint = "The watch's clock app. Without it the lane shows the date.",
+        pinnable = true,
+    ),
+    Notifications("Notifications", "3"),
+    AppShortcut("App shortcut", "App"),
+    Gemini(
+        label = "Gemini",
+        previewValue = "Ask",
+        hint = "The watch's assistant. Without it the lane waits empty.",
+        pinnable = true,
+    ),
+    MediaControls(
+        label = "Media",
+        previewValue = "Play",
+        hint = "The watch's media session. Without it the lane waits empty.",
+        pinnable = true,
+    ),
+    MoonPhase(
+        label = "Moon phase",
+        previewValue = "Waxing",
+        hint = "The watch's clock app. Without it the lane shows the date.",
+        pinnable = true,
+    ),
 }
 
 /**
@@ -58,21 +170,136 @@ data class Face(
     val photoUri: String,
     val treatment: Treatment = Treatment.Full,
     val layout: FaceLayout = FaceLayout.FullBleed,
-    val zoom: Float = 1.15f,
+    val zoom: Float = 1f,
     val focusX: Float = 0.5f,
     val focusY: Float = 0.5f,
-    val handColor: Long = 0xFFE9B98A,
-    val complications: List<Complication> = listOf(
-        Complication.Steps,
-        Complication.Battery,
-        Complication.Date,
-    ),
+    val handColor: Long = HandTone.Amber.argb,
+    /** Lifts colour and contrast, for the flat light of an outdoor photo on OLED. */
+    val enhance: Boolean = false,
+    /**
+     * Crushes shadows under 12/255 to true black so those pixels switch off on
+     * an OLED panel instead of drawing a dark grey. Applied by the same matrix
+     * in the preview and the pushed photo, so the dial cannot disagree.
+     */
+    val oledBlacks: Boolean = false,
+    /** How the seconds read once the face ticks every second. */
+    val secondsStyle: SecondsStyle = SecondsStyle.Ring,
+    /**
+     * One entry per lane position on the dial, in the fixed order the watch
+     * draws them; null where this face leaves that position empty. The positions
+     * are the watch's own complication slots, so clearing a lane leaves the
+     * others exactly where the wrist has them: Wear OS keeps one binding per
+     * slot and never rewrites it from a push, which is why a list that shifts
+     * rows around leaves the old value under the new name.
+     */
+    val lanes: List<Complication?> = DEFAULT_LANES,
+    /**
+     * One flag per lane position: true when the wearer pinned that lane to the app
+     * its name promises. Off unless turned on, per lane: a pinned lane gives up
+     * the wrist's freedom to repoint it, so that is never decided for the wearer.
+     * Only a [Complication.pinnable] lane in a filled position can be pinned.
+     */
+    val pins: List<Boolean> = DEFAULT_PINS,
     val lean: LeanConfig = LeanConfig(),
     val leanInstalled: Boolean = false,
     val createdAt: Long = System.currentTimeMillis(),
 ) {
+    /** The filled lanes, in dial order. */
+    val complications: List<Complication> get() = lanes.filterNotNull()
+
     val subtitle: String
         get() = "${layout.label} · ${complications.size} complications"
+
+    /** Puts [complication] in [index], leaving every other lane where it is. */
+    fun withLane(index: Int, complication: Complication?): Face =
+        if (index !in lanes.indices) {
+            this
+        } else {
+            copy(
+                lanes = lanes.toMutableList().apply { set(index, complication) },
+                // A pin dies with the lane it held: left on an empty position it
+                // would return with the next lane added, and left on a position
+                // refilled with a system feed it would stay set but invisible,
+                // because only an app lane shows the chip that clears it.
+                pins = if (complication?.pinnable != true) {
+                    pins.mapIndexed { i, held -> if (i == index) false else held }
+                } else {
+                    pins
+                },
+            )
+        }
+
+    /** Whether [index] is pinned to the app its name promises. */
+    fun isPinned(index: Int): Boolean = pins.getOrElse(index) { false }
+
+    /**
+     * Pins or unpins a lane. An empty position, and one whose source is a system
+     * feed rather than an app, cannot be pinned: there would be no app to fix.
+     */
+    fun withPin(index: Int, pinned: Boolean): Face {
+        val complication = lanes.getOrNull(index) ?: return this
+        if (pinned && !complication.pinnable) return this
+        return copy(
+            pins = List(LANES) { i -> if (i == index) pinned else pins.getOrElse(i) { false } },
+        )
+    }
+
+    /**
+     * Swaps [from] with [to], so a lane can sit at any position on the dial. A pin
+     * travels with its lane: it is a statement about that app, not the position.
+     */
+    fun withLaneMoved(from: Int, to: Int): Face {
+        if (from !in lanes.indices || to !in lanes.indices || from == to) return this
+        val moved = lanes.toMutableList().apply {
+            val held = this[from]
+            this[from] = this[to]
+            this[to] = held
+        }
+        val movedPins = pins.toMutableList().apply {
+            val held = this[from]
+            this[from] = this[to]
+            this[to] = held
+        }
+        return copy(lanes = moved, pins = movedPins)
+    }
+
+    /** Fills the first empty position; a face with every lane taken is unchanged. */
+    fun addLane(complication: Complication): Face {
+        val free = lanes.indexOfFirst { it == null }
+        return if (free < 0) this else withLane(free, complication)
+    }
+
+    companion object {
+        val DEFAULT_LANES: List<Complication?> = List(LANES) { index ->
+            listOf(Complication.Steps, Complication.Battery, Complication.Date).getOrNull(index)
+        }
+
+        /** No lane is pinned until the wearer pins it. */
+        val DEFAULT_PINS: List<Boolean> = List(LANES) { false }
+    }
+}
+
+/**
+ * How long the watch is expected to last on a face. Built from the same
+ * screen-on figures the Lean tab uses, plus a cost per lane and for a
+ * per-second second hand: a projection from the design, not a reading of the
+ * watch's own battery.
+ */
+object BatteryEstimate {
+    private const val PER_LANE = 0.12
+    private const val PER_SECOND = 1.2
+
+    fun drainPerHour(face: Face): Double {
+        val lanes = (face.complications.size - 3).coerceAtLeast(0) * PER_LANE
+        val seconds = if (face.lean.minuteHands) 0.0 else PER_SECOND
+        val ambient = if (face.lean.dimAmbient) 0.0 else 0.5
+        return (LeanConfig.FULL_DAILY - face.lean.savings + lanes + seconds + ambient)
+            .coerceAtLeast(0.8)
+    }
+
+    fun hoursFromFull(face: Face): Double = 100.0 / drainPerHour(face)
+
+    fun hoursAt(face: Face, level: Int): Double = level / drainPerHour(face)
 }
 
 /** A photo found inside the folder the user granted access to. */

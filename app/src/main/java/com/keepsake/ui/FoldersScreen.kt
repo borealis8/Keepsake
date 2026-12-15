@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -36,10 +37,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import com.keepsake.data.FaceStore
+import com.keepsake.data.PhotoQuery
 import com.keepsake.data.PhotoRef
 import com.keepsake.data.Photos
 import com.keepsake.ui.theme.Ink
@@ -57,6 +62,10 @@ fun FoldersScreen(
     val context = LocalContext.current
     var photos by remember { mutableStateOf<List<PhotoRef>>(emptyList()) }
     var loading by remember { mutableStateOf(false) }
+    // A camera roll runs to thousands of shots, and the grid shows 36: a name is
+    // often faster than scrolling, so the folder is searchable.
+    var query by remember { mutableStateOf("") }
+    val shown = PhotoQuery.filter(photos, query)
     // Retry changes this key because re-setting the same folder URI is a no-op.
     var reload by remember { mutableIntStateOf(0) }
 
@@ -150,7 +159,13 @@ fun FoldersScreen(
                             color = Ink.Text,
                         )
                         Text(
-                            if (loading) "Reading photos…" else "${photos.size} photos · ${if (photos.size > MAX_TILES) "showing $MAX_TILES" else "all shown"}",
+                            if (loading) {
+                                "Reading photos…"
+                            } else if (query.isNotBlank()) {
+                                "${shown.size} of ${photos.size} match “${query.trim()}”"
+                            } else {
+                                "${photos.size} photos · ${if (photos.size > MAX_TILES) "showing $MAX_TILES" else "all shown"}"
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = Ink.Muted,
                         )
@@ -158,6 +173,11 @@ fun FoldersScreen(
                     GhostButton("Change", onClick = onPickFolder)
                 }
                 Spacer(Modifier.height(12.dp))
+
+                if (!loading && photos.isNotEmpty()) {
+                    SearchField(query = query, onQuery = { query = it })
+                    Spacer(Modifier.height(12.dp))
+                }
 
                 if (loading) {
                     Box(
@@ -178,8 +198,20 @@ fun FoldersScreen(
                         )
                         SecondaryButton("Retry", onClick = { reload++ })
                     }
+                } else if (shown.isEmpty()) {
+                    // The folder has photos, the search hid all of them: the way
+                    // out is clearing the query, not retrying the folder.
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            "No photo here matches “${query.trim()}”.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = Ink.Muted,
+                            modifier = Modifier.weight(1f),
+                        )
+                        SecondaryButton("Clear", onClick = { query = "" })
+                    }
                 } else {
-                    photos.take(MAX_TILES).chunked(3).forEach { row ->
+                    shown.take(MAX_TILES).chunked(3).forEach { row ->
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -197,7 +229,11 @@ fun FoldersScreen(
                     }
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        "Pick any photo to turn it into a face.",
+                        if (shown.size > MAX_TILES) {
+                            "Showing the first $MAX_TILES of ${shown.size}. Pick any photo to turn it into a face."
+                        } else {
+                            "Pick any photo to turn it into a face."
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = Ink.Muted,
                     )
@@ -205,6 +241,45 @@ fun FoldersScreen(
             }
         }
         Spacer(Modifier.height(20.dp))
+    }
+}
+
+/** A filename box above the grid; the clear action appears only when it is used. */
+@Composable
+private fun SearchField(query: String, onQuery: (String) -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(Ink.Surface2, RoundedCornerShape(12.dp))
+            .padding(start = 12.dp, end = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        BasicTextField(
+            value = query,
+            onValueChange = onQuery,
+            singleLine = true,
+            textStyle = TextStyle(
+                color = Ink.Text,
+                fontSize = MaterialTheme.typography.bodyMedium.fontSize,
+            ),
+            cursorBrush = SolidColor(Ink.Accent),
+            modifier = Modifier
+                .weight(1f)
+                .testTag("photo-search"),
+            decorationBox = { inner ->
+                if (query.isEmpty()) {
+                    Text(
+                        "Search this folder by name",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Ink.Muted,
+                    )
+                }
+                inner()
+            },
+        )
+        if (query.isNotEmpty()) {
+            GhostButton("Clear", onClick = { onQuery("") })
+        }
     }
 }
 

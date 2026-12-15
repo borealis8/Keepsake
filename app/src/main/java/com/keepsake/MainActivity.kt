@@ -101,8 +101,6 @@ fun KeepsakeApp(store: FaceStore) {
                         store = store,
                         onNewFace = { route = Route.Folders },
                         onOpenFace = { route = Route.Detail(it) },
-                        onOpenLean = { route = Route.Lean(it) },
-                        onOpenFolders = { route = Route.Folders },
                     )
 
                     Route.Folders -> FoldersScreen(
@@ -113,6 +111,13 @@ fun KeepsakeApp(store: FaceStore) {
 
                     is Route.Compose -> ComposeScreen(
                         photo = current.photo,
+                        photos = remember(store.folderUri) {
+                            store.folderUri?.let { tree ->
+                                runCatching { Photos.list(context, Uri.parse(tree)) }
+                                    .getOrDefault(emptyList())
+                            } ?: emptyList()
+                        },
+                        folderName = store.folderName,
                         onBack = { route = Route.Folders },
                         onSave = { face ->
                             store.upsert(face)
@@ -135,6 +140,9 @@ fun KeepsakeApp(store: FaceStore) {
                                 onDelete = {
                                     store.delete(face.id)
                                     route = Route.Faces
+                                },
+                                onDuplicate = {
+                                    store.duplicate(face.id)?.let { route = Route.Detail(it.id) }
                                 },
                             )
                         }

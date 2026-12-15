@@ -7,10 +7,43 @@ import android.net.Uri
 import android.provider.DocumentsContract
 
 /**
+ * The decode the face previews use. One constant because the debug exporter
+ * renders its preview frame from the same decode: if the screens changed size
+ * and the exporter did not, the two frames would differ for a reason that has
+ * nothing to do with the push.
+ */
+const val PHOTO_PREVIEW_PX = 900
+
+/**
  * Reads photos from a folder the user picked with the system folder picker
  * (Storage Access Framework). No storage permission is requested or needed.
  */
+/**
+ * Whether the folder the user picked is still readable. Android drops a
+ * persisted grant after some updates, reboots and cache clears, and the app then
+ * shows an empty folder with no reason; this names the reason.
+ */
+enum class FolderAccess {
+    /** No folder picked yet. */
+    None,
+
+    /** The grant is held, so the folder can be read. */
+    Granted,
+
+    /** A folder is stored but Android no longer grants access to it. */
+    Lost,
+}
+
 object Photos {
+
+    /** The grant this app holds for [uri], read from the persisted permissions. */
+    fun access(context: Context, uri: String?): FolderAccess {
+        if (uri.isNullOrBlank()) return FolderAccess.None
+        val held = runCatching { context.contentResolver.persistedUriPermissions }.getOrNull()
+            ?: return FolderAccess.Lost
+        val granted = held.any { it.isReadPermission && it.uri.toString() == uri }
+        return if (granted) FolderAccess.Granted else FolderAccess.Lost
+    }
 
     fun list(context: Context, tree: Uri): List<PhotoRef> {
         val result = mutableListOf<PhotoRef>()

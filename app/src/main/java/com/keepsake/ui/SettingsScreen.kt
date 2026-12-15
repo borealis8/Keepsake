@@ -16,10 +16,15 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.keepsake.BuildConfig
 import com.keepsake.data.FaceStore
+import com.keepsake.data.FolderAccess
+import com.keepsake.data.Photos
 import com.keepsake.ui.theme.Ink
 
 @Composable
@@ -27,6 +32,11 @@ fun SettingsScreen(
     store: FaceStore,
     onPickFolder: () -> Unit,
 ) {
+    val context = LocalContext.current
+    // The grant is not the app's to keep: Android can drop it, and the folder then
+    // reads as empty with nothing on screen to say why.
+    val access = remember(store.folderUri) { Photos.access(context, store.folderUri) }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -34,7 +44,7 @@ fun SettingsScreen(
             .padding(horizontal = 20.dp),
     ) {
         Spacer(Modifier.height(18.dp))
-        Eyebrow("Keepsake 0.1.0")
+        Eyebrow("Keepsake ${BuildConfig.VERSION_NAME}")
         Spacer(Modifier.height(6.dp))
         Text("Settings", style = MaterialTheme.typography.headlineLarge, color = Ink.Text)
         Spacer(Modifier.height(20.dp))
@@ -52,10 +62,22 @@ fun SettingsScreen(
                 style = MaterialTheme.typography.bodySmall,
                 color = Ink.Muted,
             )
+            if (access == FolderAccess.Lost) {
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    "Android no longer grants access to this folder. It can drop the grant after an update, a reboot or a cache clear, and the folder then reads as empty. Pick the folder again to restore it.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Ink.Primary,
+                )
+            }
             Spacer(Modifier.height(12.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                SecondaryButton("Change folder", onClick = onPickFolder)
-                if (store.folderUri != null) {
+                if (access == FolderAccess.Lost) {
+                    PrimaryButton("Pick it again", onClick = onPickFolder)
+                } else {
+                    SecondaryButton("Change folder", onClick = onPickFolder)
+                }
+                if (store.folderUri != null && access != FolderAccess.Lost) {
                     GhostButton("Disconnect", onClick = { store.setFolder(null, null) })
                 }
             }
@@ -92,6 +114,26 @@ fun SettingsScreen(
 
         Spacer(Modifier.height(12.dp))
         KeepsakeCard {
+            Text("What this version adds", style = MaterialTheme.typography.titleMedium, color = Ink.Text)
+            Spacer(Modifier.height(8.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf(
+                    "Undo after a delete, back in its place in the list.",
+                    "Make a copy of a face, then change the copy.",
+                    "Search a folder by photo name.",
+                    "A warning when Android has dropped the folder grant.",
+                ).forEach { line ->
+                    Row {
+                        Text("·", style = MaterialTheme.typography.bodySmall, color = Ink.Primary)
+                        Spacer(Modifier.width(8.dp))
+                        Text(line, style = MaterialTheme.typography.bodySmall, color = Ink.Muted)
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
+        KeepsakeCard {
             Text("This build", style = MaterialTheme.typography.titleMedium, color = Ink.Text)
             Spacer(Modifier.height(6.dp))
             Text(
@@ -111,9 +153,8 @@ fun SettingsScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Text("Delete all faces", style = MaterialTheme.typography.bodyMedium, color = Ink.Muted)
-                    GhostButton("Clear", onClick = {
-                        store.faces.forEach { store.delete(it.id) }
-                    })
+                    // One removal, so Undo on the faces screen brings every face back.
+                    GhostButton("Clear", onClick = { store.clearFaces() })
                 }
             }
         }

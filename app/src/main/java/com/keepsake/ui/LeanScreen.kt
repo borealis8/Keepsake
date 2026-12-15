@@ -148,7 +148,7 @@ fun LeanScreen(
             Spacer(Modifier.height(8.dp))
             ToggleRow(
                 title = "Minute-resolution time",
-                subtitle = "Hands tick once a minute, not every second",
+                subtitle = "On: hands tick once a minute. Off: a seconds ring around the dial",
                 checked = lean.minuteHands,
                 onCheckedChange = { onUpdate(face.copy(lean = lean.copy(minuteHands = it))) },
                 delta = "−0.5%",

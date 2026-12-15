@@ -18,6 +18,8 @@ import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
@@ -26,10 +28,14 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import com.keepsake.data.Complication
 import com.keepsake.data.Face
 import com.keepsake.data.FaceLayout
-import com.keepsake.data.Treatment
+import com.keepsake.data.LANE_BOUNDS
+import com.keepsake.data.LANES
+import com.keepsake.data.SecondsStyle
+import com.keepsake.data.cropSquare
+import com.keepsake.data.PhotoTone
+import com.keepsake.data.photoMatrix
 import com.keepsake.ui.theme.Ink
 import kotlinx.coroutines.delay
 import java.time.LocalDateTime
@@ -41,7 +47,7 @@ import kotlin.math.sin
 
 /**
  * The wrist preview: a round Pixel Watch case with the photo, the time and up
- * to three complications drawn on top. Everything here is the same geometry the
+ * to the chosen complications drawn on top. Everything here is the same geometry the
  * exported face uses, so what you see is what the phone would flatten.
  */
 @Composable
@@ -53,20 +59,29 @@ fun WatchPreview(
     showCase: Boolean = true,
 ) {
     var now by remember { mutableStateOf(LocalDateTime.now()) }
-    LaunchedEffect(Unit) {
+    // The preview turns at the rate the wrist does: a sweeping hand needs the
+    // same 30 frames a second the watch uses for it.
+    LaunchedEffect(face.lean.minuteHands, face.secondsStyle) {
+        val tick = when {
+            face.lean.minuteHands -> 60_000L
+            face.secondsStyle == SecondsStyle.Hand -> 33L
+            else -> 1_000L
+        }
         while (true) {
             now = LocalDateTime.now()
-            delay(1000)
+            delay(tick)
         }
     }
+    val filter = rememberPhotoFilter(face, photo)
     Canvas(modifier) {
-        drawWatchFace(face, photo, ambient, showCase, now)
+        drawWatchFace(face, photo, filter, ambient, showCase, now)
     }
 }
 
 private fun DrawScope.drawWatchFace(
     face: Face,
     photo: ImageBitmap?,
+    filter: ColorFilter?,
     ambient: Boolean,
     showCase: Boolean,
     now: LocalDateTime,
@@ -103,7 +118,14 @@ private fun DrawScope.drawWatchFace(
         FaceLayout.FullBleed -> {
             drawCircle(Color(0xFF12100E), dialRadius, center)
             clipPath(Path().apply { addOval(dial) }) {
-                drawPhoto(face, photo, dial, ambient)
+                if (ambient && face.lean.flatAmbient) {
+                    drawRect(Color.Black, topLeft = dial.topLeft, size = dial.size)
+                } else {
+                    drawPhoto(face, photo, filter, dial, ambient)
+                }
+                if (ambient && !face.lean.flatAmbient) {
+                    drawRect(ambientVeil(face), topLeft = dial.topLeft, size = dial.size)
+                }
             }
         }
 
@@ -117,7 +139,11 @@ private fun DrawScope.drawWatchFace(
                 center.y + innerRadius,
             )
             clipPath(Path().apply { addOval(inner) }) {
-                drawPhoto(face, photo, inner, ambient)
+                if (ambient && face.lean.flatAmbient) {
+                    drawRect(Color(0xFF0F0D0C), topLeft = inner.topLeft, size = inner.size)
+                } else {
+                    drawPhoto(face, photo, filter, inner, ambient)
+                }
             }
             drawCircle(
                 color = Color(0x33F6F1E9),
@@ -125,16 +151,23 @@ private fun DrawScope.drawWatchFace(
                 center = center,
                 style = Stroke(width = 1.dp.toPx()),
             )
+            if (ambient && !face.lean.flatAmbient) {
+                drawRect(ambientVeil(face), topLeft = dial.topLeft, size = dial.size)
+            }
         }
 
         FaceLayout.Dial -> {
             clipPath(Path().apply { addOval(dial) }) {
-                drawPhoto(face, photo, dial, ambient)
-                drawRect(
-                    color = if (ambient) Color(0xCC0B0A09) else Color(0x990B0A09),
-                    topLeft = dial.topLeft,
-                    size = dial.size,
-                )
+                if (ambient && face.lean.flatAmbient) {
+                    drawRect(Color.Black, topLeft = dial.topLeft, size = dial.size)
+                } else {
+                    drawPhoto(face, photo, filter, dial, ambient)
+                    drawRect(
+                        color = if (ambient) Color(0xCC0B0A09) else Color(0x990B0A09),
+                        topLeft = dial.topLeft,
+                        size = dial.size,
+                    )
+                }
             }
             for (tick in 0 until 60 step 5) {
                 val angle = Math.toRadians(tick * 6.0 - 90.0)
@@ -148,6 +181,9 @@ private fun DrawScope.drawWatchFace(
                     ),
                 )
             }
+            if (ambient && !face.lean.flatAmbient) {
+                drawRect(ambientVeil(face), topLeft = dial.topLeft, size = dial.size)
+            }
         }
     }
 
@@ -158,59 +194,117 @@ private fun DrawScope.drawWatchFace(
         style = Stroke(width = 0.8.dp.toPx()),
     )
 
-    val timeColor = when {
-        ambient -> Color(0xFF9A948D)
-        else -> Color(face.handColor)
+    // The seconds read the watch draws in second-resolution mode, in whichever
+    // shape the face chose and in the numerals' own ink, so the preview cannot
+    // promise a different dial.
+    if (!face.lean.minuteHands) {
+        val ink = if (ambient) Color(0xFF8A857E) else Color(face.handColor)
+        if (face.secondsStyle == SecondsStyle.Hand) {
+            drawSecondsHand(center, dialRadius, now.second + now.nano / 1_000_000_000.0, ink)
+        } else {
+            val ring = dialRadius * 0.93f
+            val ringWidth = dialRadius * 0.02f
+            drawCircle(
+                color = Color(0x4DFFFFFF),
+                radius = ring,
+                center = center,
+                style = Stroke(width = ringWidth),
+            )
+            drawArc(
+                color = ink,
+                startAngle = -90f,
+                sweepAngle = 360f * now.second / 60f,
+                useCenter = false,
+                topLeft = Offset(center.x - ring, center.y - ring),
+                size = Size(ring * 2f, ring * 2f),
+                style = Stroke(width = ringWidth, cap = StrokeCap.Round),
+            )
+        }
     }
+
+    // Type geometry is the watch's, to the fraction of the dial: the same size,
+    // the same baseline, the same ink in the same mode. A preview that sets type
+    // differently is a design the wrist will not honour.
     val timePaint = android.graphics.Paint().apply {
         isAntiAlias = true
-        color = timeColor.toArgb()
+        color = (if (ambient) Color(0xFF96918A) else Color(face.handColor)).toArgb()
         typeface = android.graphics.Typeface.create("sans-serif", android.graphics.Typeface.BOLD)
         textAlign = android.graphics.Paint.Align.CENTER
-        textSize = dialRadius * 0.58f
-        letterSpacing = -0.03f
+        textSize = dialRadius * 0.50f
     }
     val time = now.format(DateTimeFormatter.ofPattern("H:mm", Locale.getDefault()))
     drawContext.canvas.nativeCanvas.drawText(
         time,
         center.x,
-        center.y + dialRadius * 0.19f,
+        center.y + dialRadius * 0.36f,
         timePaint,
     )
 
-    val metaPaint = android.graphics.Paint().apply {
+    val datePaint = android.graphics.Paint().apply {
         isAntiAlias = true
-        color = (if (ambient) Color(0xFF8A857E) else Color(0xFFF6F1E9)).toArgb()
+        color = (if (ambient) Color(0xFF7E7A74) else Color(0xFFF6F1E9)).toArgb()
         typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
         textAlign = android.graphics.Paint.Align.CENTER
-        textSize = dialRadius * 0.115f
-        letterSpacing = 0.1f
+        textSize = dialRadius * 0.10f
+        letterSpacing = 0.18f
     }
     val date = now.format(DateTimeFormatter.ofPattern("EEE d", Locale.getDefault()))
-        .uppercase(Locale.getDefault())
-    drawContext.canvas.nativeCanvas.drawText(date, center.x, center.y - dialRadius * 0.32f, metaPaint)
+    drawContext.canvas.nativeCanvas.drawText(date, center.x, center.y - dialRadius * 0.22f, datePaint)
 
-    if (face.complications.isNotEmpty()) {
-        val values = face.complications.take(3).joinToString("   ") { valueOf(it) }
-        val complicationPaint = android.graphics.Paint(metaPaint).apply {
-            color = (if (ambient) Color(0xFF7E7A74) else Color(0xFFE9E3D9)).toArgb()
-            textSize = dialRadius * 0.10f
-            letterSpacing = 0.04f
+    // Every lane in the rectangle the watch gives it, rather than one line of
+    // placeholders across the bottom: seven picks used to preview as six values
+    // in a row, which promised a dial nobody could ever see.
+    val lanePaint = android.graphics.Paint(datePaint).apply {
+        color = (if (ambient) AMBIENT_INK else Color(face.handColor)).toArgb()
+        textSize = dialRadius * 0.13f
+        letterSpacing = 0.02f
+    }
+    face.lanes.take(LANES).forEachIndexed { index, complication ->
+        if (complication == null) return@forEachIndexed
+        val lane = LANE_BOUNDS.getOrNull(index) ?: return@forEachIndexed
+        val surface = dial
+        val x = surface.left + lane.centerX * surface.width
+        val y = surface.top + lane.centerY * surface.height
+        // The lane is a couple of characters wide at this size; the watch clips a
+        // complication to its bounds, so the preview does too instead of drawing
+        // a value across the photo.
+        val widest = lane.right.minus(lane.left) * surface.width * 1.02f
+        val measured = lanePaint.measureText(complication.previewValue)
+        val size = if (measured > widest) {
+            lanePaint.textSize * (widest / measured)
+        } else {
+            lanePaint.textSize
         }
+        lanePaint.textSize = size
+        // Baselines sit on the lane's middle, as the complication drawable centres
+        // its text: half the cap height below the centre line.
         drawContext.canvas.nativeCanvas.drawText(
-            values,
-            center.x,
-            center.y + dialRadius * 0.58f,
-            complicationPaint,
+            complication.previewValue,
+            x,
+            y + size * 0.35f,
+            lanePaint,
         )
     }
 }
 
-private fun valueOf(complication: Complication): String = complication.previewValue
+/**
+ * The watch's seconds hand: centre to just inside the rim, with a hub at the
+ * pivot, drawn before the readout so the digits stay whole behind it.
+ */
+private fun DrawScope.drawSecondsHand(center: Offset, radius: Float, seconds: Double, ink: Color) {
+    val angle = Math.toRadians(seconds * 6.0 - 90.0)
+    val dx = cos(angle).toFloat()
+    val dy = sin(angle).toFloat()
+    val tail = Offset(center.x - dx * radius * 0.10f, center.y - dy * radius * 0.10f)
+    val tip = Offset(center.x + dx * radius * 0.88f, center.y + dy * radius * 0.88f)
+    drawLine(ink, tail, tip, strokeWidth = radius * 0.018f, cap = StrokeCap.Round)
+    drawCircle(ink, radius = radius * 0.03f, center = center)
+}
 
 private fun DrawScope.drawPhoto(
     face: Face,
     photo: ImageBitmap?,
+    filter: ColorFilter?,
     target: Rect,
     ambient: Boolean,
 ) {
@@ -218,48 +312,47 @@ private fun DrawScope.drawPhoto(
         drawRect(Ink.Surface2, topLeft = target.topLeft, size = target.size)
         return
     }
-    val width = photo.width.toFloat()
-    val height = photo.height.toFloat()
-    val zoom = face.zoom.coerceIn(1f, 3f)
-    val side = (minOf(width, height) / zoom).coerceAtLeast(1f)
-    // A 1-pixel-wide photo would round the source rect to zero and throw inside drawImage.
-    val srcW = side.roundToInt().coerceIn(1, photo.width)
-    val srcH = side.roundToInt().coerceIn(1, photo.height)
-    val left = ((width - srcW).coerceAtLeast(0f) * face.focusX.coerceIn(0f, 1f)).roundToInt()
-    val top = ((height - srcH).coerceAtLeast(0f) * face.focusY.coerceIn(0f, 1f)).roundToInt()
+    val crop = cropSquare(face, photo.width, photo.height)
     drawImage(
         image = photo,
-        srcOffset = IntOffset(left, top),
-        srcSize = IntSize(srcW, srcH),
+        srcOffset = IntOffset(crop.left, crop.top),
+        srcSize = IntSize(crop.side, crop.side),
         dstOffset = IntOffset(target.left.roundToInt(), target.top.roundToInt()),
         dstSize = IntSize(target.width.roundToInt(), target.height.roundToInt()),
-        alpha = if (ambient) 0.4f else 1f,
-        colorFilter = if (ambient) greyscale() else treatmentFilter(face.treatment),
+        // Ambient keeps the photo as a ghost under a dim wash, exactly as the
+        // watch draws it: 34 of 255, colour intact, then the wash on top.
+        alpha = if (ambient) 34f / 255f else 1f,
+        colorFilter = filter,
         filterQuality = FilterQuality.Medium,
     )
 }
 
-private fun greyscale(): ColorFilter =
-    ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) })
+/** The dim the watch lays over an ambient dial, at its default strength. */
+private val AMBIENT_SCRIM = Color(0xC4000000)
 
-fun treatmentFilter(treatment: Treatment): ColorFilter? = when (treatment) {
-    Treatment.Full -> null
-    Treatment.Dim -> ColorFilter.colorMatrix(
-        ColorMatrix().apply {
-            setToScale(0.62f, 0.63f, 0.68f, 1f)
-        },
-    )
-    Treatment.Bloom -> ColorFilter.colorMatrix(
-        ColorMatrix().apply {
-            setToScale(1.16f, 1.10f, 1.0f, 1f)
-            this[0, 4] = 16f
-            this[1, 4] = 8f
-        },
-    )
-    Treatment.Mono -> ColorFilter.colorMatrix(
-        ColorMatrix().apply {
-            setToSaturation(0f)
-            setToScale(1.06f, 1.06f, 1.06f, 1f)
-        },
-    )
+/** The same wash with the face's dim-ambient switch off: lighter, as the watch draws it. */
+private val AMBIENT_SCRIM_SOFT = Color(0x46000000)
+
+/** The wash the dial gets in ambient: the switch decides, exactly as on the wrist. */
+private fun ambientVeil(face: Face): Color =
+    if (face.lean.dimAmbient) AMBIENT_SCRIM else AMBIENT_SCRIM_SOFT
+
+/** Ink the watch uses for ambient type and lanes. */
+private val AMBIENT_INK = Color(0xFF96918A)
+
+/** The photo's measurements, taken once per decode rather than per frame. */
+@Composable
+fun rememberPhotoTone(photo: ImageBitmap?): PhotoTone? =
+    remember(photo) {
+        photo?.let { image -> runCatching { PhotoTone.of(image.asAndroidBitmap()) }.getOrNull() }
+    }
+
+/** The matrix to draw [photo] with for [face]: its treatment, plus Enhance when on. */
+@Composable
+fun rememberPhotoFilter(face: Face, photo: ImageBitmap?): ColorFilter? {
+    val tone = rememberPhotoTone(photo)
+    return remember(face.treatment, face.enhance, face.oledBlacks, tone) {
+        photoMatrix(face.treatment, if (face.enhance) tone else null, face.oledBlacks)
+            ?.let { ColorFilter.colorMatrix(ColorMatrix(it.copyOf())) }
+    }
 }

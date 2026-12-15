@@ -11,9 +11,10 @@ android {
         applicationId = "com.keepsake"
         minSdk = 30
         targetSdk = 34
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.2.0"
         vectorDrawables { useSupportLibrary = true }
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     buildTypes {
@@ -38,6 +39,15 @@ android {
 
     buildFeatures {
         compose = true
+        // The settings screen names the version from BuildConfig, so the label
+        // cannot drift from the APK it is installed from.
+        buildConfig = true
+    }
+
+    testOptions {
+        // The JVM tests cover the pure rules only; android.jar stubs answer the
+        // rest with defaults instead of throwing.
+        unitTests.isReturnDefaultValues = true
     }
 
     composeOptions {
@@ -68,4 +78,14 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.8.1")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
+
+    testImplementation("junit:junit:4.13.2")
+
+    androidTestImplementation("junit:junit:4.13.2")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.test:core-ktx:1.6.1")
+    androidTestImplementation(platform("androidx.compose:compose-bom:2024.06.00"))
+    androidTestImplementation("androidx.compose.ui:ui-test-junit4")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
 }

@@ -6,6 +6,10 @@
         android:required="true" />
 
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- Some complication providers (the weather one among them) only answer a
+         face that holds this permission: without it a lane reads NO_PERMISSION
+         while the provider's own app shows the value perfectly. -->
+    <uses-permission android:name="com.google.android.wearable.permission.RECEIVE_COMPLICATION_DATA" />
 
     <application
         android:allowBackup="true"
@@ -40,6 +44,16 @@
             </intent-filter>
         </service>
 
+        <activity
+            android:name=".SwitchFaceActivity"
+            android:exported="true"
+            android:label="Keepsake face">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
         <service
             android:name=".KeepsakeDataListener"
             android:exported="true">
@@ -49,6 +63,17 @@
                     android:scheme="wear"
                     android:host="*"
                     android:pathPrefix="/keepsake/face" />
+            </intent-filter>
+            <!-- Every message the phone sends: the photo question, the report
+                 question, and the request to open the picker on a slot. The
+                 prefix is the whole namespace, because a path left out here is a
+                 message this service never hears about. -->
+            <intent-filter>
+                <action android:name="com.google.android.gms.wearable.MESSAGE_RECEIVED" />
+                <data
+                    android:scheme="wear"
+                    android:host="*"
+                    android:pathPrefix="/keepsake" />
             </intent-filter>
         </service>
     </application>

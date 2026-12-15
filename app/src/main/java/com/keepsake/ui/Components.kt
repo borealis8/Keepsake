@@ -25,16 +25,32 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import com.keepsake.data.Complication
+import com.keepsake.data.Face
+import com.keepsake.data.cropSquare
 import com.keepsake.ui.theme.Ink
+import kotlin.math.roundToInt
 
 @Composable
 fun Eyebrow(text: String, color: Color = Ink.Muted, modifier: Modifier = Modifier) {
@@ -76,7 +92,7 @@ fun KeepsakeCard(
     modifier: Modifier = Modifier,
     background: Color = Ink.Surface,
     border: Color = Ink.Border,
-    radius: Dp = 20.dp,
+    radius: Dp = 16.dp,
     onClick: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
@@ -102,7 +118,7 @@ fun PrimaryButton(
     Surface(
         color = Ink.Primary,
         contentColor = Ink.OnPrimary,
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(16.dp),
         modifier = modifier
             .heightIn(min = 44.dp)
             .clickable { onClick() },
@@ -135,7 +151,7 @@ fun SecondaryButton(
     Surface(
         color = Ink.Surface3,
         contentColor = Ink.Text,
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(14.dp),
         modifier = modifier
             .heightIn(min = 44.dp)
             .clickable { onClick() },
@@ -175,7 +191,7 @@ fun Chip(
     modifier: Modifier = Modifier,
     accent: Color = Ink.Primary,
 ) {
-    val shape = RoundedCornerShape(20.dp)
+    val shape = RoundedCornerShape(percent = 50)
     Box(
         modifier = modifier
             .background(if (selected) Ink.Surface3 else Ink.Surface2, shape)
@@ -191,10 +207,36 @@ fun Chip(
     }
 }
 
+/**
+ * A lane's note: the app it needs on the watch, and what the dial shows without
+ * it. Three screens draw it — under a lane in the picker, inside the Add-a-lane
+ * chip, and under the Compose chips — so the wording stays the complication's own
+ * and the treatment (muted ink, a line cap then an ellipsis) is decided once.
+ *
+ * Draws nothing for a lane with no note, so it can be placed unconditionally.
+ */
+@Composable
+fun LaneHint(
+    complication: Complication,
+    modifier: Modifier = Modifier,
+    style: TextStyle = MaterialTheme.typography.bodySmall,
+    maxLines: Int = 2,
+) {
+    if (complication.hint.isEmpty()) return
+    Text(
+        text = complication.hint,
+        style = style,
+        color = Ink.Muted,
+        maxLines = maxLines,
+        overflow = TextOverflow.Ellipsis,
+        modifier = modifier,
+    )
+}
+
 /** The small Lean tab: a compact pill rather than a full nav destination. */
 @Composable
 fun LeanPill(selected: Boolean, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(20.dp)
+    val shape = RoundedCornerShape(percent = 50)
     Row(
         modifier = Modifier
             .background(if (selected) Ink.BatterySurface else Ink.Surface3, shape)
@@ -269,6 +311,114 @@ fun ToggleRow(
     }
 }
 
+/** The light cone: an elliptical spotlight at top centre, as in the design. */
+@Composable
+fun EnlargerCone(height: Dp, modifier: Modifier = Modifier) {
+    Canvas(
+        modifier
+            .fillMaxWidth()
+            .height(height),
+    ) {
+        val radius = size.width * 0.7f
+        val squash = (size.height * 0.6f) / radius
+        withTransform({
+            scale(1f, squash, Offset(size.width / 2f, 0f))
+        }) {
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colorStops = arrayOf(
+                        0f to Color(0x38E8C9A0),
+                        0.7f to Color(0x00E8C9A0),
+                        1f to Color(0x00E8C9A0),
+                    ),
+                    center = Offset(size.width / 2f, 0f),
+                    radius = radius,
+                ),
+                radius = radius,
+                center = Offset(size.width / 2f, 0f),
+            )
+        }
+    }
+}
+
+/** One row of a Sleek option card: label left, gold check when selected. */
+@Composable
+fun OptionRow(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    trailing: String? = null,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .clickable { onClick() }
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyLarge,
+            color = if (selected) Ink.Text else Ink.Muted,
+            modifier = Modifier.weight(1f),
+        )
+        if (trailing != null) {
+            Text(
+                text = trailing,
+                style = MaterialTheme.typography.bodySmall,
+                color = Ink.Muted,
+            )
+        } else if (selected) {
+            Icon(
+                imageVector = Icons.Filled.Check,
+                contentDescription = null,
+                tint = Ink.Accent,
+                modifier = Modifier.size(20.dp),
+            )
+        } else {
+            Spacer(Modifier.size(20.dp))
+        }
+    }
+}
+
+/**
+ * The face's photo exactly as the wrist render and the watch export draw it:
+ * the square cropSquare() cuts, with the face's treatment applied. Every phone
+ * preview goes through here, so no preview can frame or tone the photo
+ * differently from the watch or from the others.
+ */
+@Composable
+fun CroppedPhoto(face: Face, photo: ImageBitmap?, modifier: Modifier = Modifier) {
+    val filter = rememberPhotoFilter(face, photo)
+    Canvas(modifier.semantics { contentDescription = face.name }) {
+        if (photo == null) return@Canvas
+        val crop = cropSquare(face, photo.width, photo.height)
+        if (crop.side <= 0) return@Canvas
+        drawImage(
+            image = photo,
+            srcOffset = IntOffset(crop.left, crop.top),
+            srcSize = IntSize(crop.side, crop.side),
+            dstOffset = IntOffset.Zero,
+            dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt()),
+            colorFilter = filter,
+            filterQuality = FilterQuality.Medium,
+        )
+    }
+}
+
+/** 1dp rule between option rows. */
+@Composable
+fun Hairline(modifier: Modifier = Modifier) {
+    Box(
+        modifier
+            .fillMaxWidth()
+            .height(1.dp)
+            .background(Ink.Border),
+    )
+}
+
 /** The soft gradient pedestal the watch sits on in every preview. */
 @Composable
 fun StageBox(modifier: Modifier = Modifier, content: @Composable androidx.compose.foundation.layout.BoxScope.() -> Unit) {
@@ -276,7 +426,7 @@ fun StageBox(modifier: Modifier = Modifier, content: @Composable androidx.compos
         modifier = modifier
             .fillMaxWidth()
             .background(
-                Brush.verticalGradient(listOf(Color(0xFF241C15), Color(0xFF100D0B))),
+                Brush.verticalGradient(listOf(Color(0xFF2A1414), Color(0xFF14090A))),
                 RoundedCornerShape(26.dp),
             ),
         content = content,
@@ -287,9 +437,39 @@ fun StageBox(modifier: Modifier = Modifier, content: @Composable androidx.compos
 fun Badge(text: String, modifier: Modifier = Modifier, color: Color = Ink.Text) {
     Box(
         modifier = modifier
-            .background(Color(0xCC0B0A09), RoundedCornerShape(12.dp))
+            .background(Color(0xCC14090A), RoundedCornerShape(14.dp))
             .padding(horizontal = 10.dp, vertical = 6.dp),
     ) {
         Text(text.uppercase(), style = MaterialTheme.typography.labelSmall, color = color)
+    }
+}
+
+/**
+ * The bar that follows a delete. Undo is the point: removing a face is two taps
+ * and building one again is not, so the removal stays reversible until the bar is
+ * dismissed or the next delete replaces it.
+ */
+@Composable
+fun UndoBar(
+    label: String,
+    onUndo: () -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier
+            .background(Ink.Surface3, RoundedCornerShape(14.dp))
+            .border(1.dp, Ink.Accent.copy(alpha = 0.55f), RoundedCornerShape(14.dp))
+            .padding(start = 14.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            color = Ink.Text,
+            modifier = Modifier.weight(1f),
+        )
+        GhostButton("Undo", onClick = onUndo, color = Ink.Accent)
+        GhostButton("Dismiss", onClick = onDismiss, color = Ink.Muted)
     }
 }

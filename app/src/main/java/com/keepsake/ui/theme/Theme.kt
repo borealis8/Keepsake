@@ -15,24 +15,23 @@ import androidx.compose.ui.unit.sp
  * surfaces, a warm sand primary and a sage "battery" accent.
  */
 object Ink {
-    val Background = Color(0xFF0B0A09)
-    val Surface = Color(0xFF151311)
-    val Surface2 = Color(0xFF1E1A17)
-    val Surface3 = Color(0xFF241F1A)
-    val Text = Color(0xFFF6F1E9)
-    val Muted = Color(0xFFAA9F94)
-    val Border = Color(0xFF2E2824)
-    val BorderWarm = Color(0xFF4A3D31)
-    val Primary = Color(0xFFE9B98A)
-    val OnPrimary = Color(0xFF20160E)
-    val Accent = Color(0xFF8FC1AE)
-    val Battery = Color(0xFFB9E3C6)
-    val BatterySurface = Color(0xFF121B16)
+    val Background = Color(0xFF14090A)
+    val Surface = Color(0xFF1B0E0F)
+    val Surface2 = Color(0xFF231213)
+    val Surface3 = Color(0xFF2C1718)
+    val Text = Color(0xFFF4EDE6)
+    val Muted = Color(0xFFA99288)
+    val Border = Color(0xFF3A2826)
+    val BorderWarm = Color(0xFF5A3A34)
+    val Primary = Color(0xFFFF3B30)
+    val OnPrimary = Color(0xFF14090A)
+    val Accent = Color(0xFFE8C9A0)
+    val Battery = Color(0xFFA9D9BE)
+    val BatterySurface = Color(0xFF101A14)
     val BatteryBorder = Color(0xFF2A4438)
     val Case = Color(0xFF050505)
     val CaseRing = Color(0xFF3B342E)
     val Crown = Color(0xFF4A413A)
-    val Strap = Color(0xFF221D1A)
 }
 
 private val Scheme = darkColorScheme(
@@ -52,23 +51,24 @@ private val Scheme = darkColorScheme(
 private val KeepsakeType = Typography(
     displaySmall = TextStyle(
         fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.Bold,
-        fontSize = 42.sp,
-        lineHeight = 46.sp,
-        letterSpacing = (-1).sp,
+        fontWeight = FontWeight.ExtraBold,
+        fontSize = 48.sp,
+        lineHeight = 50.sp,
+        letterSpacing = (-1.5).sp,
     ),
     headlineLarge = TextStyle(
         fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.Bold,
-        fontSize = 30.sp,
-        lineHeight = 36.sp,
-        letterSpacing = (-0.6).sp,
+        fontWeight = FontWeight.ExtraBold,
+        fontSize = 34.sp,
+        lineHeight = 39.sp,
+        letterSpacing = (-1).sp,
     ),
     headlineSmall = TextStyle(
         fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 22.sp,
-        lineHeight = 28.sp,
+        fontWeight = FontWeight.ExtraBold,
+        fontSize = 24.sp,
+        lineHeight = 29.sp,
+        letterSpacing = (-0.5).sp,
     ),
     titleLarge = TextStyle(
         fontFamily = FontFamily.SansSerif,
@@ -99,9 +99,9 @@ private val KeepsakeType = Typography(
     ),
     labelSmall = TextStyle(
         fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 10.sp,
-        letterSpacing = 1.2.sp,
+        fontWeight = FontWeight.Medium,
+        fontSize = 11.sp,
+        letterSpacing = 0.7.sp,
     ),
 )
 

@@ -1,12 +1,16 @@
 package com.keepsake.ui
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -14,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -21,8 +26,6 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -34,25 +37,27 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.keepsake.data.Complication
 import com.keepsake.data.Face
 import com.keepsake.data.FaceLayout
+import com.keepsake.data.HandTone
+import com.keepsake.data.LANES
+import com.keepsake.data.PHOTO_PREVIEW_PX
 import com.keepsake.data.PhotoRef
 import com.keepsake.data.Treatment
 import com.keepsake.ui.theme.Ink
-import java.util.Locale
 import java.util.UUID
-
-private val HAND_COLORS = listOf(
-    "Sand" to Color(0xFFE9B98A),
-    "Chalk" to Color(0xFFF6F1E9),
-    "Sage" to Color(0xFF8FC1AE),
-)
 
 @Composable
 fun ComposeScreen(
     photo: PhotoRef,
+    photos: List<PhotoRef> = emptyList(),
+    folderName: String? = null,
     onBack: () -> Unit,
     onSave: (Face) -> Unit,
 ) {
@@ -68,302 +73,331 @@ fun ComposeScreen(
     var draft by remember {
         mutableStateOf(Face(id = faceId, name = suggestedName, photoUri = photo.uri))
     }
-    var ambient by remember { mutableStateOf(false) }
-    var tab by remember { mutableStateOf(0) }
-    val bitmap = rememberPhoto(photo.uri, 900)
+    val bitmap = rememberPhoto(draft.photoUri, PHOTO_PREVIEW_PX)
+    val index = photos.indexOfFirst { it.uri == draft.photoUri }
+    val draftPhotoName = photos.firstOrNull { it.uri == draft.photoUri }?.name ?: photo.name
+    val heading = buildString {
+        if (folderName != null) {
+            append(folderName)
+            append(", ")
+        }
+        if (photos.isNotEmpty() && index >= 0) {
+            append("${index + 1} of ${photos.size} selected")
+        } else {
+            append(draft.name)
+        }
+    }
 
-    Column(Modifier.fillMaxSize()) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Ink.Text)
-                }
-                Text("New face", style = MaterialTheme.typography.titleLarge, color = Ink.Text)
-            }
+    Box(Modifier.fillMaxSize()) {
+        EnlargerCone(height = 288.dp)
+
+        Column(Modifier.fillMaxSize()) {
             Row(
-                modifier = Modifier.padding(end = 8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 4.dp, end = 20.dp, top = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                IconButton(onClick = onBack) {
+                    Icon(
+                        Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "Back",
+                        tint = Ink.Text,
+                    )
+                }
+            }
+
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp),
+            ) {
+                Spacer(Modifier.height(10.dp))
                 Text(
-                    text = draft.name,
+                    text = heading,
+                    fontSize = 24.sp,
+                    lineHeight = 28.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    letterSpacing = (-0.6).sp,
+                    color = Ink.Text,
+                )
+
+                Spacer(Modifier.height(24.dp))
+                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    CropDial(
+                        face = draft,
+                        bitmap = bitmap,
+                        onFocus = { x, y ->
+                            draft = draft.copy(focusX = x, focusY = y)
+                        },
+                    )
+                }
+                Spacer(Modifier.height(16.dp))
+                Text(
+                    text = buildString {
+                        append(draftPhotoName)
+                        if (bitmap != null) append(", ${bitmap.width} x ${bitmap.height}")
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = Ink.Muted,
-                    modifier = Modifier.width(96.dp),
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth(),
                 )
-            }
-        }
 
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp),
-        ) {
-            StageBox(Modifier.height(292.dp)) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.Center)
-                        .size(206.dp)
-                        .pointerInput(draft.zoom) {
-                            detectTapGestures { offset ->
-                                val w = size.width.toFloat().coerceAtLeast(1f)
-                                val h = size.height.toFloat().coerceAtLeast(1f)
-                                draft = draft.copy(
-                                    focusX = (offset.x / w).coerceIn(0f, 1f),
-                                    focusY = (offset.y / h).coerceIn(0f, 1f),
-                                )
-                            }
-                        },
-                ) {
-                    WatchPreview(
-                        face = draft,
-                        photo = bitmap,
-                        modifier = Modifier.fillMaxSize(),
-                        ambient = ambient,
-                    )
-                }
-                Badge(
-                    text = if (ambient) "Ambient preview" else "Live preview",
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(14.dp),
-                )
-            }
-
-            Spacer(Modifier.height(16.dp))
-            SegmentedTabs(
-                tabs = listOf("Layout", "Colour", "Type"),
-                selected = tab,
-                onSelect = { tab = it },
-            )
-
-            Spacer(Modifier.height(16.dp))
-            when (tab) {
-                0 -> LayoutTab(
-                    draft = draft,
-                    onLayout = { draft = draft.copy(layout = it) },
-                    onZoom = { draft = draft.copy(zoom = it) },
-                )
-                1 -> TreatmentTab(
-                    face = draft,
-                    bitmap = bitmap,
-                    onTreatment = { draft = draft.copy(treatment = it) },
-                )
-                else -> TypeTab(
-                    draft = draft,
-                    onHandColor = { draft = draft.copy(handColor = it) },
-                    onToggleComplication = { complication -> draft = toggle(draft, complication) },
-                )
-            }
-            Spacer(Modifier.height(20.dp))
-        }
-
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            GhostButton(
-                label = if (ambient) "Show active" else "Ambient",
-                onClick = { ambient = !ambient },
-            )
-            Spacer(Modifier.weight(1f))
-            PrimaryButton(label = "Save face", onClick = { onSave(draft) })
-        }
-    }
-}
-
-@Composable
-private fun SegmentedTabs(tabs: List<String>, selected: Int, onSelect: (Int) -> Unit) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(Ink.Surface, RoundedCornerShape(14.dp))
-            .padding(4.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        tabs.forEachIndexed { index, label ->
-            val isSelected = index == selected
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(if (isSelected) Ink.Surface3 else Color.Transparent)
-                    .let { if (isSelected) it else it }
-                    .pointerInput(index) { detectTapGestures { onSelect(index) } }
-                    .padding(vertical = 10.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = if (isSelected) Ink.Text else Ink.Muted,
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun LayoutTab(
-    draft: Face,
-    onLayout: (FaceLayout) -> Unit,
-    onZoom: (Float) -> Unit,
-) {
-    Column {
-        SectionHeader("Layout")
-        Spacer(Modifier.height(10.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FaceLayout.entries.forEach { layout ->
-                Chip(
-                    label = layout.label,
-                    selected = draft.layout == layout,
-                    onClick = { onLayout(layout) },
-                )
-            }
-        }
-        Spacer(Modifier.height(18.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Text("Focus point", style = MaterialTheme.typography.titleMedium, color = Ink.Text)
-            Text("Tap the dial to reframe", style = MaterialTheme.typography.bodySmall, color = Ink.Muted)
-        }
-        Spacer(Modifier.height(8.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text("Zoom", style = MaterialTheme.typography.bodySmall, color = Ink.Muted)
-            Slider(
-                value = draft.zoom,
-                onValueChange = onZoom,
-                valueRange = 1f..2.5f,
-                colors = SliderDefaults.colors(
-                    thumbColor = Ink.Primary,
-                    activeTrackColor = Ink.Primary,
-                    inactiveTrackColor = Ink.Border,
-                ),
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(horizontal = 12.dp),
-            )
-            Text(
-                text = String.format(Locale.US, "%.1f×", draft.zoom),
-                style = MaterialTheme.typography.bodySmall,
-                color = Ink.Text,
-            )
-        }
-    }
-}
-
-@Composable
-private fun TreatmentTab(face: Face, bitmap: androidx.compose.ui.graphics.ImageBitmap?, onTreatment: (Treatment) -> Unit) {
-    Column {
-        SectionHeader("Photo treatment", "Applied on the phone")
-        Spacer(Modifier.height(10.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Treatment.entries.forEach { treatment ->
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(12.dp))
-                        .pointerInput(treatment) {
-                            detectTapGestures { onTreatment(treatment) }
-                        },
-                ) {
-                    Box(
+                if (photos.size > 1) {
+                    Spacer(Modifier.height(20.dp))
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(64.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(Ink.Surface2),
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
-                        WatchPreview(
-                            face = face.copy(treatment = treatment),
-                            photo = bitmap,
-                            modifier = Modifier.fillMaxSize(),
-                            showCase = false,
-                        )
+                        photos.take(12).forEach { candidate ->
+                            PhotoThumb(
+                                photo = candidate,
+                                selected = candidate.uri == draft.photoUri,
+                                onClick = { draft = draft.copy(photoUri = candidate.uri) },
+                            )
+                        }
                     }
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        text = treatment.label,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (face.treatment == treatment) Ink.Primary else Ink.Muted,
-                    )
                 }
+
+                Spacer(Modifier.height(26.dp))
+                OptionsCard(
+                    draft = draft,
+                    onLayout = { draft = draft.copy(layout = it) },
+                    onTreatment = { draft = draft.copy(treatment = it) },
+                    onHandColor = { draft = draft.copy(handColor = it) },
+                    onToggleComplication = { draft = toggle(draft, it) },
+                )
+                Spacer(Modifier.height(24.dp))
+            }
+
+            Hairline()
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(20.dp),
+            ) {
+                PrimaryButton(
+                    label = "Save face",
+                    onClick = { onSave(draft) },
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
         }
-        Spacer(Modifier.height(10.dp))
-        Text(
-            "Full keeps the photo as shot. Dim pulls it down for OLED. Bloom lifts the warm highlights. Mono strips the colour for ambient-friendly dials.",
-            style = MaterialTheme.typography.bodySmall,
-            color = Ink.Muted,
-        )
     }
 }
 
 @Composable
-private fun TypeTab(
+private fun CropDial(
+    face: Face,
+    bitmap: androidx.compose.ui.graphics.ImageBitmap?,
+    onFocus: (Float, Float) -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .size(240.dp)
+            .pointerInput(Unit) {
+                detectTapGestures { offset ->
+                    val w = size.width.toFloat().coerceAtLeast(1f)
+                    val h = size.height.toFloat().coerceAtLeast(1f)
+                    onFocus(
+                        (offset.x / w).coerceIn(0f, 1f),
+                        (offset.y / h).coerceIn(0f, 1f),
+                    )
+                }
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .clip(CircleShape)
+                .background(Ink.Surface2),
+        ) {
+            if (bitmap != null) {
+                // The exact square the wrist render and the watch export cut, with
+                // the same treatment: what this circle frames is what the watch frames.
+                CroppedPhoto(face = face, photo = bitmap, modifier = Modifier.fillMaxSize())
+            }
+            Box(
+                Modifier
+                    .align(Alignment.Center)
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .background(Ink.Accent.copy(alpha = 0.7f)),
+            )
+            Box(
+                Modifier
+                    .align(Alignment.Center)
+                    .width(1.dp)
+                    .fillMaxHeight()
+                    .background(Ink.Accent.copy(alpha = 0.7f)),
+            )
+        }
+        Box(Modifier.fillMaxSize().border(1.dp, Ink.Accent, CircleShape))
+    }
+}
+
+@Composable
+private fun OptionsCard(
     draft: Face,
+    onLayout: (FaceLayout) -> Unit,
+    onTreatment: (Treatment) -> Unit,
     onHandColor: (Long) -> Unit,
     onToggleComplication: (Complication) -> Unit,
 ) {
-    Column {
-        SectionHeader("Hands and numerals")
-        Spacer(Modifier.height(10.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            HAND_COLORS.forEach { (label, color) ->
-                val selected = draft.handColor == color.value.toLong()
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Box(
-                        modifier = Modifier
-                            .size(44.dp)
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(color)
-                            .pointerInput(label) {
-                                detectTapGestures { onHandColor(color.value.toLong()) }
-                            },
-                    )
-                    Spacer(Modifier.height(4.dp))
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(Ink.Surface2)
+            .border(1.dp, Ink.Border, RoundedCornerShape(16.dp)),
+    ) {
+        FaceLayout.entries.forEach { layout ->
+            OptionRow(
+                label = "Layout: ${layout.label}",
+                selected = draft.layout == layout,
+                onClick = { onLayout(layout) },
+            )
+        }
+        Hairline()
+        Treatment.entries.forEach { treatment ->
+            OptionRow(
+                label = "Photo: ${treatment.label}",
+                selected = draft.treatment == treatment,
+                onClick = { onTreatment(treatment) },
+            )
+        }
+        Hairline()
+        OptionRow(
+            label = "Complications: ${draft.complications.size} slots",
+            selected = false,
+            onClick = {},
+            trailing = "${draft.complications.size} of $LANES",
+        )
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            // Fourteen choices do not fit on one line any more.
+            Complication.entries.chunked(3).forEach { line ->
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    line.forEach { complication ->
+                        Chip(
+                            label = complication.label,
+                            selected = draft.complications.contains(complication),
+                            onClick = { onToggleComplication(complication) },
+                            accent = Ink.Accent,
+                        )
+                    }
+                }
+            }
+            // The pills stay three to a row, so the note for a lane that names
+            // another app is listed under them: only for the lanes actually picked,
+            // or the grid carries seven paragraphs nobody asked to read.
+            draft.complications.distinct().filter { it.hint.isNotEmpty() }.forEach { complication ->
+                Row {
                     Text(
-                        text = label,
+                        text = "${complication.label} · ",
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (selected) Ink.Text else Ink.Muted,
+                        color = Ink.Accent,
+                    )
+                    LaneHint(
+                        complication = complication,
+                        modifier = Modifier.weight(1f),
+                        style = MaterialTheme.typography.labelSmall,
                     )
                 }
             }
         }
-        Spacer(Modifier.height(20.dp))
-        SectionHeader("Complications", "${draft.complications.size} shown")
-        Spacer(Modifier.height(10.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Complication.entries.forEach { complication ->
-                Chip(
-                    label = complication.label,
-                    selected = draft.complications.contains(complication),
-                    onClick = { onToggleComplication(complication) },
-                    accent = Ink.Accent,
-                )
+        Hairline()
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = "Digits",
+                style = MaterialTheme.typography.bodyLarge,
+                color = Ink.Text,
+            )
+            // Two rows, so a wider palette still reads as one group of choices.
+            Column(horizontalAlignment = Alignment.End) {
+                HandTone.entries.chunked(5).forEach { line ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        line.forEach { tone ->
+                            val selected = draft.handColor == tone.argb
+                            Box(
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(tone.argb))
+                                    .border(
+                                        width = if (selected) 2.dp else 1.dp,
+                                        color = if (selected) Ink.Accent else Ink.Border,
+                                        shape = CircleShape,
+                                    )
+                                    .pointerInput(tone) {
+                                        detectTapGestures { onHandColor(tone.argb) }
+                                    },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (selected) {
+                                    Box(
+                                        Modifier
+                                            .size(8.dp)
+                                            .clip(CircleShape)
+                                            .background(Ink.Background),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(6.dp))
+                }
             }
+        }
+    }
+}
+
+@Composable
+private fun PhotoThumb(photo: PhotoRef, selected: Boolean, onClick: () -> Unit) {
+    val thumb = rememberPhoto(photo.uri, 200)
+    Box(
+        modifier = Modifier
+            .size(70.dp)
+            .border(
+                width = 1.dp,
+                color = if (selected) Ink.Accent else Color.Transparent,
+                shape = RoundedCornerShape(9.dp),
+            )
+            .padding(3.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(Ink.Surface3)
+            .pointerInput(photo.uri) { detectTapGestures { onClick() } },
+    ) {
+        if (thumb != null) {
+            Image(
+                bitmap = thumb,
+                contentDescription = photo.name,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
         }
     }
 }
 
 private fun toggle(face: Face, complication: Complication): Face {
-    val next = if (face.complications.contains(complication)) {
-        face.complications - complication
-    } else {
-        face.complications + complication
-    }
-    return face.copy(complications = next.take(3))
+    // Lanes are positions, so picking a complication fills the first free one and
+    // unpicking clears the position it holds rather than pulling the rest up.
+    val held = face.lanes.indexOf(complication)
+    return if (held >= 0) face.withLane(held, null) else face.addLane(complication)
 }
+
