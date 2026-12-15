@@ -1,0 +1,69 @@
+# Keepsake — agent index
+
+Keepsake is an Android app that renders a Wear OS watch face from one photo and
+pushes the flattened 384 px frame over the Wearable Data Layer.
+
+If you are asked to debug it, read these in this order:
+
+1. /agent/keepsake.agent.json — pipeline, file formats, adb evidence commands,
+   invariants, measured numbers, known gaps.
+2. /agent/troubleshooting.md — symptom to evidence to the check that settles it.
+3. /agent/report.schema.json — the shape of a user's report; parse it instead of
+   guessing from prose.
+
+Rules that keep answers honest:
+
+- The pushed photo is four levels per channel (0/85/170/255). A "banding" report
+  on a gradient is expected behaviour, not a bug.
+- The pushed bytes are produced by WearSync.outgoingFrame; the pre-posterised
+  frame by WearSync.dialPhoto. Quote those two function names when a claim is
+  about what the watch receives.
+- Layout (full bleed / window / dial) is drawn by the watch and never enters the
+  photo. Two exports of the same face with different layouts are byte-identical.
+- OLED blacks subtract 12 per channel and clamp at 0. On the Image face that
+  moves 15.14% of channel values one posterise step down and none up.
+- An empty lane carries a state: live, no-data, needs-source, needs-permission.
+  needs-permission means the watch denied a grant to the lane's app or to
+  Keepsake itself (RECEIVE_COMPLICATION_DATA); needs-source means nothing is
+  bound to the slot. Do not report "weather broken" when the state is
+  needs-permission, and do not send anyone to a permission screen for
+  needs-source.
+- other-app is a live answer in a lane whose name asks for something else. The
+  dial leaves that lane blank and counts it as not live, because drawing it would
+  put the same app on the dial twice; the fix is one tap on the wrist.
+- Gemini, Weather and MediaControls name an app's provider and a type that
+  provider declares, and Wear OS owns that binding. The slot ids are the dial's
+  positions (500 + index): Wear OS enumerates a face's slots once, when the face
+  starts, and 1.2.1 cannot add one later, so every position has a slot from the
+  start and a lane the phone adds to a running face is drawn at once instead of
+  having nowhere to go. A lane whose app changed in a position that already had
+  a binding keeps that binding, and applying the face again does not replace it:
+  on hardware the system keeps pushing the old provider's data to the old id, and
+  a fresh id is never seeded, so a new id only leaves the lane empty. The phone's
+  Complications list moves a lane with the up and down arrows; that changes the
+  order and the names in the push, not the binding, and the report's source says
+  which app is answering. Pinning is per lane and off by default: pin a lane on
+  the phone and it is built with setFixedComplicationDataSource, so the wrist
+  cannot repoint it. Unpinned, the name only seeds the slot and the wrist may
+  replace it. A face saved before this id range landed shows blank lanes until it
+  is applied again from the watch face picker; that is expected, not a fault to
+  diagnose.
+- Weather's location grant belongs to the weather app, not to Keepsake, and
+  Keepsake's own complication-data grant is a second, separate grant that a
+  sideload can lose. The weather lane has no fallback: a lane with no weather app reports no-data
+  instead of borrowing sunrise and sunset.
+- The report carries source, pinned and match per lane. match=false means a
+  different app is answering than the lane names, and it happens on pinned and
+  unpinned lanes alike: on a pinned lane it is a fault, on an unpinned one it is
+  as likely the wearer's own pick on the wrist, so report it that way. Nothing
+  bound is not a mismatch: `source` is empty and the state is needs-source or
+  no-data.
+- Ask for evidence (the four exported frames, `/keepsake/report`, logcat) before
+  proposing a change, and say which check would confirm a fix.
+
+Diagnostics that produce evidence, not opinions:
+
+  adb shell am start -n com.keepsake/.debug.PushFrameActivity --es face <id>
+  adb pull /sdcard/Android/data/com.keepsake/files/ <dest>
+  adb shell run-as com.keepsake cat files/keepsake.json
+  adb logcat -d -s KeepsakeSync:* -b crash

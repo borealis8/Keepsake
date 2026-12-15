@@ -1,0 +1,134 @@
+{
+  "schema": "keepsake.agent/v1",
+  "app": {
+    "name": "Keepsake",
+    "what": "Android phone app that designs a Wear OS watch face around one photo, then pushes the flattened frame to the watch over the Wearable Data Layer.",
+    "platforms": ["Android 10+ (phone)", "Wear OS 5.x (Pixel Watch LTE, 384 px dial)"],
+    "apk": {
+      "file": "keepsake-0.2.0.apk",
+      "bytes": 2286233,
+      "sha256": "6301cdc5cf88fc633546d581c2163777d91733c1be893c86fe0b0f91748c0143"
+    },
+    "package": "com.keepsake",
+    "debugPackageActivity": "com.keepsake.debug.PushFrameActivity"
+  },
+  "pipeline": {
+    "photo": [
+      "decode the granted photo at 384 px (WearSync.DIAL_SIZE)",
+      "crop to the face's square (focus + zoom), one ColorMatrix for treatment + Enhance + OLED blacks",
+      "optional two-bit posterise, 0/85/170/255 per channel",
+      "WebP under a 92 KB ceiling: step quality 85/70/55/40, then size 384/288/192/144"
+    ],
+    "sync": {
+      "path": "/keepsake/face",
+      "assetKey": "photo",
+      "hashKey": "photoHash",
+      "reuse": "the phone asks /keepsake/photo-hash first; when the watch holds the same sha256 the settings travel alone",
+      "report": "the face publishes /keepsake/report as a data item; each lane carries state = live | no-data | needs-source | needs-permission | other-app; other-app means the slot answers with an app another lane names, and the dial leaves that lane blank rather than draw it twice"
+    },
+    "layout": "not part of the photo: a Window and a full-bleed export of the same face are byte-identical; the watch draws the layout"
+  },
+  "laneBinding": {
+    "owner": "Wear OS. createComplicationSlotsManager builds one slot per dial position, id 500 + index, always all seven, with the pushed name only choosing that slot's default source through LaneRouting and whether it is pinned; a push never rewrites an existing binding, and on watchface 1.2.1 no public API can (the setters are $watchface_release internal). The ids are positions because Wear OS enumerates a face's slots once at start and cannot add one later: name-keyed ids left every lane the phone added afterwards with no slot, so it could not draw or be reported.",
+    "routing": "wear/src/main/java/com/keepsake/wear/LaneRouting.kt: one LaneRoute per saved name (provider, the complication type that provider declares, system fallback). A default type a provider does not declare is never seeded, which is why media and Gemini ask for LONG_TEXT. Unknown names fall back to the date and are reported.",
+    "pinned": "Per lane and off by default. A lane is built with setFixedComplicationDataSource(true) only where the wearer pinned it in the face's Complications list: pinned, the phone's lane name decides the app and the wrist cannot repoint it; unpinned, the name is only the source the slot starts with and the wrist may replace it. Only app lanes can be pinned (Weather, Gemini, MediaControls, Alarm, Timer, MoonPhase); a system lane has no app to fix. Pins travel positionally beside the lane names as lanePins, so a push and the store agree. Pins apply when the face is applied from the watch face picker.",
+    "update": "A face saved before the positional id range (500+) landed comes up with blank lanes as soon as the watch app updates, until it is applied again from the picker. A lane whose app changed at a position that already had a binding keeps the old binding, and applying the face again does not replace it: measured on a Pixel Watch, the system keeps pushing the old provider's data to the old slot id and a slot id the system has not seen is never seeded from its default source, even when the face is chosen again, so a new id only loses the app and leaves the lane empty. That experiment was reverted. The report's source and match say when a position is answering with another app than its name.",
+    "reorder": "The phone's Complications list moves a lane with the up and down arrows beside it; the lane swaps places with its neighbour and its pin travels with it. That changes the dial's order and the names in the next push, not the binding each position already has, because no API can rewrite one. A moved lane that lands on a position answering with another app is reported as such in neutral words; one tap on that lane on the watch picks the app the name asks for. A step count on a watch whose steps source was replaced by the weather provider stays weather until that tap, which is the platform, not a phone setting. Meanwhile the dial leaves that lane blank, marked as waiting for a source, and reports it as other-app and not live: one temperature on the dial, not two.",
+    "weatherFallback": "none (NO_DATA_SOURCE). Weather used to fall back to sunrise and sunset, which is how a sunset time appeared under a weather label.",
+    "positions": {
+      "L1": "above the date",
+      "L2": "left of the date",
+      "L3": "right of the date",
+      "L4": "under the time, left",
+      "L5": "under the time, right",
+      "L6": "bottom row, left",
+      "L7": "unused: a blank name gives the slot EMPTY_BOUNDS"
+    },
+    "providerLanes": {
+      "Gemini": {
+        "component": "com.google.android.wearable.assistant/com.google.android.wearable.assistant.complications.AssistantComplicationService",
+        "fallback": "none (NO_DATA_SOURCE)",
+        "reportedWhenUnbound": "needs-source"
+      },
+      "Weather": {
+        "component": "com.google.android.wearable.weather/com.google.android.wearable.weather.complications.WeatherProviderService",
+        "fallback": "none (NO_DATA_SOURCE)",
+        "permissionOwner": "the weather app, granted on the watch; not Keepsake",
+        "reportedWhenDenied": "needs-permission"
+      }
+    },
+    "reportFields": {
+      "intended": "the lane name the phone pushed",
+      "state": "live | no-data | needs-source | needs-permission | other-app",
+      "source": "the ComponentName actually answering the slot (flattenToString)",
+      "pinned": "whether the wearer pinned this lane to the app its name promises",
+      "match": "false when a different app is answering than the lane names, on a pinned or an unpinned lane; pinned makes it a fault, unpinned may be the wearer's own pick on the wrist. Nothing bound is not a mismatch: source is empty and state is needs-source or no-data"
+    },
+    "method": [
+      "on the watch: long-press the dial, tap the pencil, tap the slot at its position; a pinned lane has no app to pick, an unpinned one takes any source",
+      "Weather: Settings -> Apps -> Weather -> Permissions -> Location -> Allow",
+      "a reorder or a pin changes the names and order the phone sends; a position that already answers with another app needs one tap on that lane on the watch, since the binding cannot be rewritten",
+      "verify with the Watch tab report, or on the watch: adb logcat -d | grep -E 'KeepsakeSlots|ComplicationController'"
+    ]
+  },
+  "measurements": {
+    "face": "Image (Full, FullBleed, Enhance on, 6 lanes)",
+    "dialPx": 384,
+    "full": { "assetBytes": 52546, "identicalPct": 0.7, "meanDelta": 34.7, "over16Pct": 89.1, "residualAfterPosterisePct": 23.4, "residualNearBandEdgePct": 66, "signedBias": 3.99 },
+    "mono": { "assetBytes": 39368, "identicalPct": 2.7, "meanDelta": 25.5, "over16Pct": 67.4, "residualAfterPosterisePct": 12.0, "residualNearBandEdgePct": 46, "signedBias": -1.04 },
+    "oledBlacks": {
+      "crushPerChannel": 12,
+      "clampAtZero": true,
+      "changedChannelsPct": 15.14,
+      "bands": [
+        { "sourceRange": [43, 54], "from": 85, "to": 0, "channels": 25206 },
+        { "sourceRange": [128, 139], "from": 170, "to": 85, "channels": 18091 },
+        { "sourceRange": [213, 224], "from": 255, "to": 170, "channels": 23665 }
+      ]
+    }
+  },
+  "debugExporter": {
+    "where": "app/src/debug/java/com/keepsake/debug/PushFrameActivity.kt",
+    "shipping": "debug source set only; the release manifest has no entry for it",
+    "launch": "adb shell am start -n com.keepsake/.debug.PushFrameActivity --es face <faceId>",
+    "extras": {
+      "--es face <id>": "face to export; defaults to the active face",
+      "--es treatment Full|Mono|Dim|Bloom": "override without editing the saved face",
+      "--es layout FullBleed|Window|Dial": "override; does not change the pushed bytes",
+      "--ez oled true|false": "override the OLED blacks setting"
+    },
+    "outputs": {
+      "push-frame.webp": "the exact asset bytes a push would send",
+      "push-frame.png": "the flattened bitmap handed to the encoder",
+      "push-frame-before-posterise.png": "the push's own decode, crop and matrix before posterising",
+      "preview-frame.png": "the phone preview pipeline from the 900 px decode"
+    },
+    "selfCheck": "the status line posterises the pre-posterise frame through WearSync.posterise and compares it with the pushed bitmap; a mismatch means one of the frames is not what the page claims",
+    "pull": "adb pull /sdcard/Android/data/com.keepsake/files/<file> <dest>"
+  },
+  "evidenceCommands": [
+    { "cmd": "adb shell run-as com.keepsake cat files/keepsake.json", "gives": "faces, active id, folder grant, per-face lanes and settings; only on a debuggable build" },
+    { "cmd": "adb logcat -d -b crash", "gives": "last crash; empty means none since boot" },
+    { "cmd": "adb logcat -d -s KeepsakeSync:*", "gives": "push decisions: node found, photo reused or sent, data item result" },
+    { "cmd": "adb shell dumpsys window | grep mCurrentFocus", "gives": "the foreground window; a tap needs the app in front, not the shade or keyguard" },
+    { "cmd": "adb shell dumpsys power | grep mWakefulness", "gives": "Awake vs Asleep; the exporter renders while asleep but taps go nowhere" }
+  ],
+  "invariants": [
+    "the pushed bytes always come from WearSync.outgoingFrame, the function push itself calls",
+    "the pre-posterised frame comes from WearSync.dialPhoto, the function outgoingFrame calls before posterising",
+    "a pushed frame contains only 0, 85, 170, 255 per channel",
+    "lanes are positional slots, not a list: clearing one leaves the rest where the watch has them",
+    "a push sets lane names, pins and defaults only; the binding already in a slot survives every push",
+    "pins are positional beside the lane names and default to false; only a filled app lane can be pinned",
+    "the store is written synchronously on every edit, so keepsake.json's mtime is the time of the last edit"
+  ],
+  "knownGaps": [
+    "Weather needs FINE_LOCATION granted to the weather app on the watch itself; a phone-side grant does not help",
+    "a push cannot rebind an existing slot: a pin is the only way the phone's name keeps the app, and it applies when the face starts",
+    "the watch's wireless adb turns off after a reboot; re-pair before running watch-side dumps",
+    "no automated test covers the bitmap pipeline; the exporter's self-check line is the check",
+    "Mono treatment has no pre-posterise export yet; only Full was measured"
+  ],
+  "reportSchema": "/agent/report.schema.json",
+  "humanDoc": "/agent/troubleshooting.md"
+}

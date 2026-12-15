@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://keepsake.example/agent/report.schema.json",
+  "title": "Keepsake report",
+  "type": "object",
+  "required": ["schema", "createdAt", "device", "wearOs", "symptom", "face"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": { "const": "keepsake-report/v1" },
+    "createdAt": { "type": "string", "format": "date-time" },
+    "device": { "type": "string", "description": "Phone model" },
+    "wearOs": { "type": "string", "description": "Watch OS version, e.g. 5.1" },
+    "symptom": { "type": "string", "description": "What the user sees, in their words" },
+    "tried": { "type": "string", "description": "What has already been attempted" },
+    "face": {
+      "type": "object",
+      "required": ["treatment", "layout", "posterise", "oledBlacks", "lanes"],
+      "additionalProperties": false,
+      "properties": {
+        "treatment": { "enum": ["Full", "Dim", "Bloom", "Mono"] },
+        "layout": { "enum": ["FullBleed", "Window", "Dial"] },
+        "posterise": { "type": "boolean", "description": "Lean → reduced-colour photo" },
+        "oledBlacks": { "type": "boolean" },
+        "lanes": { "type": "integer", "minimum": 0, "maximum": 7 }
+      }
+    },
+    "artefacts": {
+      "type": "array",
+      "items": {
+        "enum": [
+          "push-frame.webp",
+          "push-frame.png",
+          "push-frame-before-posterise.png",
+          "preview-frame.png"
+        ]
+      },
+      "description": "Exported files the user can attach"
+    },
+    "prompt": {
+      "type": "string",
+      "description": "A ready-to-paste instruction for an assistant, including the evidence it should ask for"
+    }
+  }
+}
