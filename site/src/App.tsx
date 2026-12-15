@@ -128,6 +128,10 @@ export default function App() {
               <a className="btn btn--primary" href={`/${apk.file}`} download={apk.file}>
                 Download Keepsake APK
               </a>
+              <p className="hint">
+                0.2.0 adds undo after a delete, a copy of a face, a name search in the photo
+                folder, and a warning when Android drops the folder grant.
+              </p>
               <div className="download__wear">
                 <div className="download__meta">
                   <span className="mono">{wearApk.file}</span>
@@ -143,10 +147,6 @@ export default function App() {
                   watch and draws it.
                 </p>
               </div>
-              <p className="hint">
-                0.2.0 adds undo after a delete, a copy of a face, a name search in the photo
-                folder, and a warning when Android drops the folder grant.
-              </p>
             </div>
             <div className="download__limits">
               <h3>Known limits</h3>

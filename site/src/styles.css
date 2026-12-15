@@ -969,7 +969,8 @@ legend {
   opacity: 0.9;
   word-break: break-all;
   margin-bottom: 26px;
-  max-width: 52ch;
+  /* No max-width: at 52ch the last character of "sha256 " plus 64 hex characters
+     wrapped to a second line on its own. The column is wide enough for all of it. */
 }
 
 .download__wear {
