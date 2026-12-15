@@ -9,24 +9,65 @@
  * reaching the page. The APKs are gitignored, so a fresh clone has neither: the
  * check then says so and lets the build through.
  *
- * The numbers describe public/keepsake-0.2.0.apk (phone) and
- * public/keepsake-wear-0.2.0.apk (watch), the files the site serves. The dates
+ * The numbers describe the two files the site serves, whose names come from
+ * apk-version.mjs: keepsake-<version>.apk (phone) and keepsake-wear-<version>.apk
+ * (watch). The dates
  * come from the .built files the gradle build writes beside its APKs and which
  * are copied along with them: the archives carry only a placeholder date, and a
  * file's own timestamp moves with every copy.
  */
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { phoneFile, version, wearFile } from "./apk-version.mjs";
 
 const site = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const check = process.argv.includes("--check");
+const dataTs = resolve(site, "src/data.ts");
+const agentJson = resolve(site, "public/agent/keepsake.agent.json");
 
-const missing = ["keepsake-0.2.0.apk", "keepsake-wear-0.2.0.apk"].filter(
-  (f) => !existsSync(resolve(site, "public", f)),
-);
+// The gradle builds name their own version. If one of them disagrees with
+// apk-version.mjs, the APKs and the page would describe two releases.
+for (const [module, file] of [
+  ["app", resolve(site, "../app/build.gradle.kts")],
+  ["wear", resolve(site, "../wear/build.gradle.kts")],
+]) {
+  if (!existsSync(file)) continue;
+  const found = readFileSync(file, "utf8").match(/versionName\s*=\s*"([^"]+)"/);
+  if (!found) fail(`${file} has no versionName to compare with apk-version.mjs.`);
+  if (found[1] !== version) {
+    fail(
+      `The ${module} module builds versionName ${found[1]}, but apk-version.mjs says ${version}. ` +
+        "Set both to the same version, then run `npm run apk:publish`.",
+    );
+  }
+}
+
+const published = readdirSync(resolve(site, "public")).filter((f) => /^keepsake.*\.apk$/.test(f));
+const missing = [phoneFile, wearFile].filter((f) => !published.includes(f));
 if (missing.length > 0) {
+  if (published.length > 0) {
+    fail(
+      `public/ holds ${published.join(", ")}, but the version is ${version}, so it wants ` +
+        `${missing.join(" and ")}. Run \`npm run apk:publish\` to copy the ${version} APKs in.`,
+    );
+  }
+  // A fresh clone has no APKs (they are gitignored). The files that name them
+  // must still agree with the version, or the page would link to a file this
+  // release does not ship.
+  const expected = [phoneFile, wearFile];
+  const stale = [dataTs, agentJson].flatMap((file) => {
+    const names = [...new Set(readFileSync(file, "utf8").match(/[A-Za-z0-9._-]+\.apk/g) ?? [])];
+    const bad = names.filter((n) => !expected.includes(n));
+    return bad.length > 0 ? [`${file}: ${bad.join(", ")}`] : [];
+  });
+  if (stale.length > 0) {
+    fail(
+      `The version is ${version}, but these files still name another APK:\n  ${stale.join("\n  ")}\n` +
+        "Run `npm run apk:publish` to copy the APKs in and rewrite the names.",
+    );
+  }
   console.log(
     `${missing.join(" and ")} not in public/ (APKs are gitignored), so the APK check is skipped. ` +
       "`npm run apk:publish` adds them.",
@@ -55,8 +96,8 @@ function readApk(file) {
   };
 }
 
-const phone = readApk("keepsake-0.2.0.apk");
-const wear = readApk("keepsake-wear-0.2.0.apk");
+const phone = readApk(phoneFile);
+const wear = readApk(wearFile);
 
 const dataPattern = (name) =>
   new RegExp(
@@ -74,14 +115,14 @@ const agentBlock = (key, a) =>
 
 const targets = [
   {
-    file: resolve(site, "src/data.ts"),
+    file: dataTs,
     edits: [
       [dataPattern("apk"), dataBlock("apk", phone)],
       [dataPattern("wearApk"), dataBlock("wearApk", wear)],
     ],
   },
   {
-    file: resolve(site, "public/agent/keepsake.agent.json"),
+    file: agentJson,
     edits: [
       [agentPattern("apk"), agentBlock("apk", phone)],
       [agentPattern("wearApk"), agentBlock("wearApk", wear)],
@@ -116,7 +157,7 @@ for (const { file, edits } of targets) {
 // The setup steps name the APK files in prose, so a version bump can leave them
 // pointing at the file the last release shipped. Every .apk name in that array
 // must be one of the two files above.
-const agentFile = resolve(site, "public/agent/keepsake.agent.json");
+const agentFile = agentJson;
 const agentText = readFileSync(agentFile, "utf8");
 const setupMatch = agentText.match(/"setup": \[\r?\n([\s\S]*?)\r?\n    \]/);
 if (!setupMatch) throw new Error(`${agentFile}: no "setup" array to check`);
