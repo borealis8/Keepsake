@@ -113,6 +113,30 @@ for (const { file, edits } of targets) {
   if (!check) writeFileSync(file, text);
 }
 
+// The setup steps name the APK files in prose, so a version bump can leave them
+// pointing at the file the last release shipped. Every .apk name in that array
+// must be one of the two files above.
+const agentFile = resolve(site, "public/agent/keepsake.agent.json");
+const agentText = readFileSync(agentFile, "utf8");
+const setupMatch = agentText.match(/"setup": \[\r?\n([\s\S]*?)\r?\n    \]/);
+if (!setupMatch) throw new Error(`${agentFile}: no "setup" array to check`);
+const setupNames = [...new Set(setupMatch[1].match(/[A-Za-z0-9._-]+\.apk/g) ?? [])];
+const staleNames = setupNames.filter((n) => n !== phone.file && n !== wear.file);
+if (staleNames.length > 0) {
+  if (check) {
+    drift.push(
+      `${agentFile}\n  setup names  ${staleNames.join(", ")}\n  APK files    ${phone.file}, ${wear.file}`,
+    );
+  } else {
+    let fixed = setupMatch[1];
+    for (const name of staleNames) {
+      const to = name.startsWith("keepsake-wear-") ? wear.file : phone.file;
+      fixed = fixed.split(name).join(to);
+    }
+    writeFileSync(agentFile, agentText.replace(setupMatch[1], () => fixed));
+  }
+}
+
 function fail(message) {
   console.error(message);
   process.exit(1);
@@ -120,12 +144,12 @@ function fail(message) {
 
 if (check) {
   if (drift.length > 0) {
-    console.error(`The APKs and the page disagree:\n\n${drift.join("\n\n")}\n`);
+    console.error(`The APKs and the files that publish them disagree:\n\n${drift.join("\n\n")}\n`);
     console.error("Run `npm run apk:meta` to write the APKs' numbers into both files.");
     process.exit(1);
   }
   console.log(
-    `APK metadata matches:\n  phone ${phone.size} B ${phone.sha256} built ${phone.built}\n  watch ${wear.size} B ${wear.sha256} built ${wear.built}`,
+    `APK metadata matches:\n  phone ${phone.size} B ${phone.sha256} built ${phone.built}\n  watch ${wear.size} B ${wear.sha256} built ${wear.built}\n  setup steps name ${setupNames.join(" and ")}`,
   );
 } else {
   console.log(

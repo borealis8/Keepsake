@@ -47,10 +47,10 @@ export default function App() {
             </p>
             <div className="hero__actions">
               <a className="btn btn--primary" href={`/${apk.file}`} download={apk.file}>
-                Download APK ({(apk.bytes / 1_048_576).toFixed(1)} MB)
+                Download phone APK ({(apk.bytes / 1_048_576).toFixed(1)} MB)
               </a>
               <a className="btn btn--ghost" href="#setup">
-                Set up in three steps
+                Set up in four steps
               </a>
             </div>
             <dl className="spec">
@@ -133,7 +133,7 @@ export default function App() {
               </div>
               <p className="hash mono">sha256 {apk.sha256}</p>
               <a className="btn btn--primary" href={`/${apk.file}`} download={apk.file}>
-                Download Keepsake APK
+                Download phone APK ({(apk.bytes / 1_048_576).toFixed(1)} MB)
               </a>
               <p className="hint">
                 0.2.0 adds undo after a delete, a copy of a face, a name search in the photo
