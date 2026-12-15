@@ -86,18 +86,25 @@ export default function App() {
         <section className="section" id="setup">
           <div className="section__head">
             <p className="eyebrow">setup · 1 of 3</p>
-            <h2>A face on the wrist in three steps</h2>
+            <h2>A face on the wrist in four steps</h2>
             <p className="section__lede">
-              Install, grant one folder, push once. Everything past this section is tuning you can
-              come back to; none of it needs a decision about colour or lanes first.
+              Install the watch app, then the phone app, grant one folder, push once. Everything
+              past this section is tuning you can come back to; none of it needs a decision about
+              colour or lanes first.
             </p>
           </div>
 
           <div className="setup__body">
             <ol className="steps">
-              <li>Download the APK and allow installs from this browser or the Files app.</li>
-              <li>Grant one photo folder (SAF, read-only, no storage permission).</li>
-              <li>Open the Keepsake watch app once, so the data layer has a node to send to.</li>
+              <li>
+                Install <span className="mono">{wearApk.file}</span> on the watch first, and open
+                it once, so the data layer has a node to send to.
+              </li>
+              <li>
+                Install <span className="mono">{apk.file}</span> on the phone, and allow installs
+                from this browser or the Files app.
+              </li>
+              <li>Grant one photo folder on the phone (SAF, read-only, no storage permission).</li>
               <li>
                 Compose a face and tap <em>Install on watch</em> on its detail screen, then pick
                 Keepsake in the watch's own face gallery.

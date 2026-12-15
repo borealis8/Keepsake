@@ -14,6 +14,12 @@
       "bytes": 1805742,
       "sha256": "03b9f9e24547e9a53a0f1e1c92c9c43b9fcf631b2c9ed5e0603e3e3ad6e6018d"
     },
+    "setup": [
+      "Install keepsake-wear-0.2.0.apk on the watch first, and open it once, so the data layer has a node to send to. The phone pushes to the watch app, so the watch has to be there before the phone can send.",
+      "Install keepsake-0.2.0.apk on the phone, allowing installs from the browser or the Files app.",
+      "Grant one photo folder on the phone (SAF, read-only, no storage permission).",
+      "Compose a face on the phone, tap Install on watch on its detail screen, then pick Keepsake in the watch's own face gallery."
+    ],
     "package": "com.keepsake",
     "debugPackageActivity": "com.keepsake.debug.PushFrameActivity"
   },
