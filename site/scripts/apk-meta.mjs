@@ -20,6 +20,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { apkVersionName } from "./apk-manifest.mjs";
 import { phoneFile, version, wearFile } from "./apk-version.mjs";
 
 const site = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -99,6 +100,23 @@ function readApk(file) {
 
 const phone = readApk(phoneFile);
 const wear = readApk(wearFile);
+
+// The names come from apk-version.mjs, but gradle bakes the version inside each
+// APK. An APK built for another version must not pass by carrying the right name.
+for (const a of [phone, wear]) {
+  let built;
+  try {
+    built = apkVersionName(resolve(site, "public", a.file));
+  } catch (err) {
+    fail(`Cannot read the version inside public/${a.file}: ${err.message}`);
+  }
+  if (built !== version) {
+    fail(
+      `public/${a.file} was built for version ${built}, but apk-version.mjs says ${version}. ` +
+        "Rebuild with `./gradlew :app:assembleRelease :wear:assembleRelease`, then run `npm run apk:publish`.",
+    );
+  }
+}
 
 const dataPattern = (name) =>
   new RegExp(
@@ -191,7 +209,7 @@ if (check) {
     process.exit(1);
   }
   console.log(
-    `APK metadata matches:\n  phone ${phone.size} B ${phone.sha256} built ${phone.built}\n  watch ${wear.size} B ${wear.sha256} built ${wear.built}\n  setup steps name ${setupNames.join(" and ")}`,
+    `APK metadata matches:\n  phone ${phone.size} B ${phone.sha256} built ${phone.built} (versionName ${version})\n  watch ${wear.size} B ${wear.sha256} built ${wear.built} (versionName ${version})\n  setup steps name ${setupNames.join(" and ")}`,
   );
 } else {
   console.log(

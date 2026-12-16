@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Dial, type Frame, type Layout, type Treatment } from "./components/Dial";
 import { DialMap } from "./components/DialMap";
 import { AgentSurface } from "./components/AgentSurface";
+import { FlowSim } from "./components/FlowSim";
 import { apk, frames, laneStateCopy, lanes, measurements, oled, wearApk } from "./data";
 
 const fmt = (n: number) => n.toLocaleString("en-GB");
@@ -24,6 +25,7 @@ export default function App() {
           Keepsake<span className="nav__dot" />
         </span>
         <nav className="nav__links">
+          <a href="#simulate">how it works</a>
           <a href="#setup">setup</a>
           <a href="#tuning">tuning</a>
           <a href="#lanes">lanes</a>
@@ -48,6 +50,9 @@ export default function App() {
             <div className="hero__actions">
               <a className="btn btn--primary" href={`/${apk.file}`} download={apk.file}>
                 Download phone APK ({(apk.bytes / 1_048_576).toFixed(1)} MB)
+              </a>
+              <a className="btn btn--ghost" href="#simulate">
+                See how a face travels
               </a>
               <a className="btn btn--ghost" href="#setup">
                 Set up in four steps
@@ -81,6 +86,24 @@ export default function App() {
               data, not a report from the wrist.
             </p>
           </div>
+        </section>
+
+        <section className="section" id="simulate">
+          <div className="section__head">
+            <p className="eyebrow">how it works</p>
+            <h2>One photo, from phone to wrist</h2>
+            <p className="section__lede">
+              Step through a single push: grant a folder on the phone, compose and encode one
+              photo, send it over the data layer, and watch the wrist draw the face. Every image
+              is an export from the app.
+            </p>
+          </div>
+          <FlowSim />
+          <p className="footnote">
+            Each image is the app's export for one face. Lane values on the watch dial are the
+            face's sample data, not a report from a real watch. Where a setting pair has no
+            export yet, its button is disabled rather than faked.
+          </p>
         </section>
 
         <section className="section" id="setup">
