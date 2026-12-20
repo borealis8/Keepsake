@@ -18,10 +18,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -37,8 +39,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.keepsake.data.Face
 import com.keepsake.data.LeanConfig
-import com.keepsake.data.SyncResult
-import com.keepsake.data.WearSync
+import com.keepsake.data.TransferStore
 import com.keepsake.ui.theme.Ink
 import kotlinx.coroutines.launch
 import java.util.Locale
@@ -52,12 +53,32 @@ fun LeanScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val transfers = remember { TransferStore(context) }
     var installed by remember(face.id) { mutableStateOf(face.leanInstalled) }
     var status by remember(face.id) { mutableStateOf<String?>(null) }
+    var sending by remember(face.id) { mutableStateOf(false) }
+    var confirmInstall by remember(face.id) { mutableStateOf(false) }
     val lean = face.lean
     val daily = lean.projectedDaily()
     val savingPct = ((lean.savings / LeanConfig.FULL_DAILY) * 100).roundToInt()
     val daysOfGain = if (daily > 0.01) 100.0 / daily else 0.0
+    val pending = transfers.pendingFor(face.id)
+
+    fun send(next: Face, messageBefore: String? = null) {
+        if (sending) return
+        installed = next.leanInstalled
+        onUpdate(next)
+        sending = true
+        status = messageBefore ?: "Sending to watch…"
+        scope.launch {
+            status = when (val outcome = transferFace(context, transfers, next)) {
+                is TransferOutcome.Confirmed -> confirmedText(outcome.saved)
+                is TransferOutcome.Queued -> outcome.message
+                TransferOutcome.NoPhoto -> "Could not read that photo — reconnect the folder if it moved."
+            }
+            sending = false
+        }
+    }
 
     Column(Modifier.fillMaxSize()) {
         Row(
@@ -81,7 +102,11 @@ fun LeanScreen(
                 horizontalArrangement = Arrangement.spacedBy(5.dp),
             ) {
                 Box(Modifier.size(6.dp).clip(RoundedCornerShape(999.dp)).background(Ink.Battery))
-                Text("LIVE", style = MaterialTheme.typography.labelSmall, color = Ink.Battery)
+                Text(
+                    if (installed) "LEAN" else "LIVE",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Ink.Battery,
+                )
             }
         }
 
@@ -111,7 +136,7 @@ fun LeanScreen(
                             color = Ink.Battery,
                         )
                         Text(
-                            "per day, from your last 7 days",
+                            "per day, modelled from the switches — not measured on your watch",
                             style = MaterialTheme.typography.bodySmall,
                             color = Ink.Muted,
                         )
@@ -148,7 +173,7 @@ fun LeanScreen(
             Spacer(Modifier.height(8.dp))
             ToggleRow(
                 title = "Minute-resolution time",
-                subtitle = "On: hands tick once a minute. Off: a seconds ring around the dial",
+                subtitle = "On: hands tick once a minute, no seconds ring. Off: a seconds ring around the dial",
                 checked = lean.minuteHands,
                 onCheckedChange = { onUpdate(face.copy(lean = lean.copy(minuteHands = it))) },
                 delta = "−0.5%",
@@ -183,8 +208,8 @@ fun LeanScreen(
                 IterationChip("Quiet", LeanConfig.Quiet, lean, Modifier.weight(1f)) {
                     onUpdate(face.copy(lean = LeanConfig.Quiet))
                 }
-                IterationChip("Sleep", LeanConfig.Sleep, lean, Modifier.weight(1f)) {
-                    onUpdate(face.copy(lean = LeanConfig.Sleep))
+                IterationChip("Sleep", LeanConfig.Lean, lean, Modifier.weight(1f)) {
+                    onUpdate(face.copy(lean = LeanConfig.Lean))
                 }
             }
             Spacer(Modifier.height(20.dp))
@@ -196,31 +221,108 @@ fun LeanScreen(
                 .padding(horizontal = 20.dp, vertical = 12.dp),
         ) {
             PrimaryButton(
-                label = if (installed) "Lean installed" else "Install lean version",
+                label = when {
+                    sending -> "Sending…"
+                    installed -> "Lean installed"
+                    else -> "Install lean version"
+                },
                 onClick = {
-                    val next = face.copy(leanInstalled = true)
-                    installed = true
-                    onUpdate(next)
-                    status = "Sending to watch…"
-                    scope.launch {
-                        status = when (val result = WearSync.push(context, next)) {
-                            is SyncResult.Sent -> "On your watch: ${result.watchName}"
-                            SyncResult.NoWatch -> "No watch connected yet"
-                            SyncResult.NoPhoto -> "Could not read that photo"
-                            is SyncResult.Failed -> "Not sent — ${result.message}"
-                        }
-                    }
+                    if (sending) return@PrimaryButton
+                    confirmInstall = true
                 },
             )
+            if (pending != null) {
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    GhostButton(
+                        label = "Retry now",
+                        onClick = {
+                            if (sending) return@GhostButton
+                            sending = true
+                            status = "Retrying…"
+                            scope.launch {
+                                status = when (val outcome = retryTransfer(context, transfers, pending)) {
+                                    is TransferOutcome.Confirmed -> confirmedText(outcome.saved)
+                                    is TransferOutcome.Queued -> outcome.message
+                                    TransferOutcome.NoPhoto -> "The queued photo could not be read. Cancel and install again."
+                                }
+                                sending = false
+                            }
+                        },
+                        color = Ink.Battery,
+                    )
+                    GhostButton(
+                        label = "Cancel queued edit",
+                        onClick = {
+                            transfers.cancel(pending.watchId)
+                            status = "Canceled the queued edit. The watch keeps its previous face."
+                        },
+                        color = Ink.Muted,
+                    )
+                }
+            }
+            if (face.leanInstalled && face.fullLean != null) {
+                Spacer(Modifier.height(4.dp))
+                SecondaryButton(
+                    label = "Restore full face",
+                    onClick = {
+                        if (!sending) {
+                            val saved = face.fullLean
+                            val next = face.copy(lean = saved, leanInstalled = false, fullLean = null)
+                            send(next, "Restoring the full face on the watch…")
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
             Spacer(Modifier.height(8.dp))
             Text(
-                text = status ?: "Swaps in place. Your full face stays one tap away.",
+                text = status ?: if (installed) {
+                    "Lean is on the watch. Restore full face brings back your full design."
+                } else {
+                    "Black ambient, minute updates, no seconds ring. Your full design is kept for one-tap restore."
+                },
                 style = MaterialTheme.typography.bodySmall,
                 color = if (status == null) Ink.Muted else Ink.Battery,
                 textAlign = TextAlign.Center,
                 modifier = Modifier.fillMaxWidth(),
             )
         }
+    }
+
+    if (confirmInstall) {
+        AlertDialog(
+            onDismissRequest = { confirmInstall = false },
+            title = { Text("Replace the face on your watch?") },
+            text = {
+                Text(
+                    "Keepsake will send “${face.name}” in Lean mode to the watch. The previous face and " +
+                        "its photo copy on the watch are replaced. Your full design stays saved here.",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmInstall = false
+                    val base = face.fullLean ?: face.lean
+                    val next = face.copy(
+                        lean = LeanConfig.Lean.copy(sixteenColour = face.lean.sixteenColour),
+                        leanInstalled = true,
+                        fullLean = if (face.leanInstalled) face.fullLean else base,
+                    )
+                    send(next)
+                }) { Text("Replace with Lean", color = Ink.Battery) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmInstall = false }) { Text("Cancel", color = Ink.Muted) }
+            },
+            containerColor = Ink.Surface,
+            titleContentColor = Ink.Text,
+            textContentColor = Ink.Muted,
+        )
     }
 }
 

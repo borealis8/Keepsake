@@ -1,22 +1,29 @@
 package com.keepsake.wear
 
+import android.graphics.BitmapFactory
 import android.util.Log
 import com.google.android.gms.tasks.Tasks
+import com.google.android.gms.wearable.Asset
 import com.google.android.gms.wearable.DataEvent
 import com.google.android.gms.wearable.DataEventBuffer
 import com.google.android.gms.wearable.DataMapItem
 import com.google.android.gms.wearable.MessageEvent
+import com.google.android.gms.wearable.PutDataMapRequest
 import com.google.android.gms.wearable.Wearable
 import com.google.android.gms.wearable.WearableListenerService
+import java.io.File
 import java.io.FileOutputStream
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 /**
  * Receives the flattened photo and the face settings the phone pushes, and keeps
- * them in app storage so the watch face renders offline. It also answers the
- * phone's question about which photo this watch holds, so a reinstall that wiped
- * the cache cannot leave a settings-only push with no picture.
+ * them in app storage so the watch face renders offline.
+ *
+ * Reliable transfers live here: the photo is staged in temporary storage and
+ * decoded before it replaces the dial, the previous photo is kept for rollback,
+ * an older revision is ignored, a duplicate delivery is answered without a
+ * rewrite, and every save or delete is confirmed back to the phone with an ack.
  */
 class KeepsakeDataListener : WearableListenerService() {
 
@@ -33,9 +40,18 @@ class KeepsakeDataListener : WearableListenerService() {
         dataEvents.forEach { event ->
             if (event.type != DataEvent.TYPE_CHANGED) return@forEach
             val item = event.dataItem
-            if (item.uri.path != FaceCache.PATH) return@forEach
-
+            val path = item.uri.path
+            if (path != FaceCache.PATH && path != FaceCache.DELETE_PATH) return@forEach
             val map = DataMapItem.fromDataItem(item).dataMap
+
+            if (path == FaceCache.DELETE_PATH) {
+                val revision = map.getLong("revision", map.getLong("at", System.currentTimeMillis()))
+                if (io.isShutdown) return@forEach
+                runCatching { io.execute { handleDelete(revision) } }
+                return@forEach
+            }
+
+            val revision = map.getLong("revision", map.getLong("updatedAt", System.currentTimeMillis()))
             val config = FaceConfig(
                 name = map.getString("name") ?: "Keepsake",
                 handColor = map.getInt("handColor", FaceConfig.DEFAULT_HAND_COLOR),
@@ -46,10 +62,6 @@ class KeepsakeDataListener : WearableListenerService() {
                     ?: listOfNotNull(map.getString("complication")).ifEmpty {
                         FaceConfig.DEFAULT_COMPLICATIONS
                     },
-                // One character per position, '1' for pinned: a DataMap has no
-                // boolean array, and positional keeps a pin with its lane. A push
-                // with no pins leaves every lane unpinned, which is the wrist's
-                // own choice to keep.
                 pins = map.getString("lanePins")
                     ?.take(FaceConfig.SLOT_COUNT)
                     ?.map { it == '1' }
@@ -58,47 +70,138 @@ class KeepsakeDataListener : WearableListenerService() {
                 minuteResolution = map.getBoolean("minuteResolution", true),
                 layout = map.getString("layout") ?: FaceConfig.LAYOUT_FULL_BLEED,
                 flatAmbient = map.getBoolean("flatAmbient", false),
-                updatedAt = map.getLong("updatedAt", System.currentTimeMillis()),
+                updatedAt = revision,
                 photoHash = map.getString("photoHash").orEmpty(),
                 secondsStyle = map.getString("secondsStyle") ?: FaceConfig.SECONDS_RING,
+                revision = revision,
+                shade = map.getFloat("shade", 0f).coerceIn(0f, 0.85f),
+                clockY = map.getFloat("clockY", 0.36f).coerceIn(0.15f, 0.5f),
             )
             val asset = map.getAsset("photo")
 
             // A queued event can land after onDestroy shuts the executor down.
             if (io.isShutdown) return@forEach
+            runCatching { io.execute { runCatching { handleFace(config, asset) } } }
+        }
+    }
+
+    private fun handleFace(config: FaceConfig, asset: Asset?) {
+        val context = applicationContext
+        val previous = FaceCache.readConfig(context)
+        val storedRevision = if (previous.revision > 0L) previous.revision else previous.updatedAt
+        val configExists = FaceCache.configFile(context).exists()
+        val revision = config.revision
+
+        // An older revision than the one already saved is a stale receipt: ignore
+        // it and say so, without touching the dial or its photo.
+        if (configExists && revision < storedRevision) {
+            Log.i(TAG, "Ignored stale revision $revision (stored $storedRevision)")
+            publishAck(revision, saved = false, deleted = false, error = "stale revision")
+            return
+        }
+
+        // The same revision arriving twice: answer as saved, change nothing.
+        if (configExists && revision == storedRevision &&
+            (asset == null || previous.photoHash == config.photoHash)
+        ) {
+            Log.i(TAG, "Duplicate revision $revision; ack only")
+            publishAck(revision, saved = true, deleted = false, error = "")
+            return
+        }
+
+        if (asset != null) {
+            val staging = FaceCache.stagingPhotoFile(context)
             runCatching {
-                io.execute {
-                    runCatching {
-                        val previous = FaceCache.readConfig(applicationContext)
-                        val lanesChanged = previous.complications != config.complications
-                        // Pins only take effect when the face rebuilds its slots,
-                        // so they are logged apart from the lane names.
-                        val pinsChanged = previous.pins != config.pins
-                        FaceCache.writeConfig(applicationContext, config)
-                        if (asset != null) {
-                            copyAsset(asset)
-                        }
-                        // No restart, ever: ending this process is what dropped the
-                        // wallpaper and left the dial frozen on its last frame until
-                        // the screen was cycled. The running face re-reads the config
-                        // on the next frame and sets its own draw rate, so a move
-                        // between minute and second resolution — or between a ring and
-                        // a hand — lands in place.
-                        FaceRefresh.notifyChanged()
-                        Log.i(
-                            TAG,
-                            "Face updated: ${config.name}, " +
-                                "${FaceCache.photoFile(applicationContext).length()} bytes, " +
-                                "photo ${if (asset != null) "received" else "unchanged"}, " +
-                                "lanes ${if (lanesChanged) "changed" else "same"}, " +
-                                "pins ${if (pinsChanged) "changed" else "same"}, " +
-                                "ticks=${if (config.minuteResolution) "minute" else "second"}, " +
-                                "seconds=${config.secondsStyle}",
-                        )
-                    }
+                staging.delete()
+                copyAsset(asset, staging)
+                // Decode the whole staged image before it can replace the dial:
+                // a truncated or corrupt transfer leaves the working face alone.
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeFile(staging.absolutePath, bounds)
+                val decoded = if (bounds.outWidth > 0 && bounds.outHeight > 0) {
+                    BitmapFactory.decodeFile(staging.absolutePath)
+                } else {
+                    null
                 }
+                if (decoded == null) error("bad image")
+                decoded.recycle()
+            }.onFailure { error ->
+                staging.delete()
+                Log.w(TAG, "Incoming photo rejected: ${error.message}")
+                publishAck(revision, saved = false, deleted = false, error = "image could not be decoded")
+                return
+            }
+            val current = FaceCache.photoFile(context)
+            if (current.exists()) {
+                runCatching { current.copyTo(FaceCache.previousPhotoFile(context), overwrite = true) }
+            }
+            val staged = staging
+            if (!staged.renameTo(current)) {
+                staged.copyTo(current, overwrite = true)
+                staged.delete()
             }
         }
+
+        val lanesChanged = previous.complications != config.complications
+        val pinsChanged = previous.pins != config.pins
+        FaceCache.writeConfig(context, config)
+        // No restart, ever: ending this process is what dropped the wallpaper and
+        // left the dial frozen on its last frame until the screen was cycled. The
+        // running face re-reads the config on the next frame and sets its own draw
+        // rate.
+        FaceRefresh.notifyChanged()
+        Log.i(
+            TAG,
+            "Face updated: rev=$revision ${config.name}, " +
+                "${FaceCache.photoFile(context).length()} bytes, " +
+                "photo ${if (asset != null) "staged and validated" else "unchanged"}, " +
+                "lanes ${if (lanesChanged) "changed" else "same"}, " +
+                "pins ${if (pinsChanged) "changed" else "same"}, " +
+                "ticks=${if (config.minuteResolution) "minute" else "second"}",
+        )
+        publishAck(revision, saved = true, deleted = false, error = "")
+    }
+
+    private fun handleDelete(revision: Long) {
+        val context = applicationContext
+        runCatching {
+            FaceCache.photoFile(context).delete()
+            FaceCache.previousPhotoFile(context).delete()
+            FaceCache.stagingPhotoFile(context).delete()
+            val config = FaceCache.readConfig(context).copy(
+                photoHash = "",
+                revision = revision,
+                updatedAt = revision,
+            )
+            FaceCache.writeConfig(context, config)
+            FaceRefresh.notifyChanged()
+            Log.i(TAG, "Watch copy deleted at rev=$revision")
+            publishAck(revision, saved = false, deleted = true, error = "")
+        }.onFailure { error ->
+            Log.w(TAG, "Delete failed", error)
+            publishAck(revision, saved = false, deleted = false, error = error.message ?: "delete failed")
+        }
+    }
+
+    /** Confirms a save or delete to the phone over the data layer. */
+    private fun publishAck(revision: Long, saved: Boolean, deleted: Boolean, error: String) {
+        val request = PutDataMapRequest.create(FaceCache.ACK_PATH).apply {
+            setUrgent()
+            dataMap.putLong("revision", revision)
+            dataMap.putBoolean("saved", saved)
+            dataMap.putBoolean("deleted", deleted)
+            dataMap.putString("error", error)
+            dataMap.putLong("at", System.currentTimeMillis())
+        }
+        runCatching {
+            Tasks.await(
+                Wearable.getDataClient(applicationContext)
+                    .putDataItem(request.asPutDataRequest().setUrgent()),
+                10,
+                TimeUnit.SECONDS,
+            )
+            Log.i(TAG, "Ack published: rev=$revision saved=$saved deleted=$deleted")
+        }.onFailure { Log.w(TAG, "Ack publish failed", it) }
     }
 
     /**
@@ -152,14 +255,14 @@ class KeepsakeDataListener : WearableListenerService() {
         Log.i(TAG, "Face report answered: ${body.length} bytes")
     }
 
-    private fun copyAsset(asset: com.google.android.gms.wearable.Asset) {
+    private fun copyAsset(asset: Asset, target: File) {
         val response = Tasks.await(
             Wearable.getDataClient(applicationContext).getFdForAsset(asset),
             30,
             TimeUnit.SECONDS,
         )
         response.inputStream.use { input ->
-            FileOutputStream(FaceCache.photoFile(applicationContext)).use { output ->
+            FileOutputStream(target).use { output ->
                 input.copyTo(output)
             }
         }
@@ -173,7 +276,5 @@ class KeepsakeDataListener : WearableListenerService() {
 
         /** Asked after a push; answered with what the dial is showing. */
         const val REPORT_QUERY = "/keepsake/report"
-
-
     }
 }

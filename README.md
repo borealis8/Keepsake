@@ -149,9 +149,36 @@ cd site && npm install && npm run dev     # 127.0.0.1:5180
 ```
 
 `site/MASTER.md` records the visual and interaction theses the page was built
-from. The APK under `site/public/` is a copy of the release build, so rebuild
-and re-copy it before publishing; `src/data.ts` holds the byte count and sha256
-the page prints.
+from. `npm run apk:publish` builds both release APKs, copies them into
+`site/public/` under the version in `scripts/apk-version.mjs`, updates the
+metadata in `src/data.ts` and the agent JSON, and rebuilds the site. It checks
+the version inside each APK and removes older keepsake files from `public/`.
+
+## Version 1.0
+
+- Reliable transfer: every push carries a revision and photo digest. The watch
+  stages and validates the photo, keeps one previous copy, ignores an older
+  revision, and confirms a save or delete with an ack. The phone shows "Saved on
+  watch" only after the ack, checks whether the face is active separately, and
+  queues the latest edit per watch with manual Retry and Cancel.
+- Framing: zoom, pan, background shade and clock height, with buttons as well as
+  dragging for TalkBack users.
+- Saved faces: favourites, one-tap restore of the previous face, a draft
+  suggestion after 8 new photos, and a confirmation before replacing the face on
+  the watch. New faces start with Steps and Battery. A face saved before 1.0
+  with the old default lanes (Steps, Battery, Date) loads with Steps and Battery
+  only; any other saved lane arrangement is kept.
+- Lean: black ambient screen, minute updates and no seconds ring, with the full
+  design kept for one-tap restore.
+- Privacy: Android backup is off, so face records and private image caches stay
+  out of backups. The watch copy, including the previous copy, can be deleted
+  from the phone and the watch confirms it. The watch receives a cropped WebP
+  built from pixels, so it carries no EXIF or location data. Manual crop export
+  writes a 384 px JPEG after EXIF, XMP and other metadata segments are stripped.
+  Decodes convert to sRGB on Android 12+ and follow the photo's EXIF orientation.
+- Compatibility: the watch was confirmed as a first-generation Pixel Watch on
+  Wear OS 5 (Android 15). Watch Face Format v4 and Watch Face Push need Wear OS
+  6, so the canvas face stays and manual export is the fallback.
 
 ## Comparing the pushed frame with the preview
 

@@ -120,7 +120,7 @@ fun PrimaryButton(
         contentColor = Ink.OnPrimary,
         shape = RoundedCornerShape(16.dp),
         modifier = modifier
-            .heightIn(min = 44.dp)
+            .heightIn(min = 48.dp)
             .clickable { onClick() },
     ) {
         Row(
@@ -153,7 +153,7 @@ fun SecondaryButton(
         contentColor = Ink.Text,
         shape = RoundedCornerShape(14.dp),
         modifier = modifier
-            .heightIn(min = 44.dp)
+            .heightIn(min = 48.dp)
             .clickable { onClick() },
     ) {
         Box(
@@ -174,7 +174,7 @@ fun GhostButton(
 ) {
     Box(
         modifier = modifier
-            .heightIn(min = 44.dp)
+            .heightIn(min = 48.dp)
             .clickable { onClick() }
             .padding(horizontal = 12.dp, vertical = 12.dp),
         contentAlignment = Alignment.Center,
@@ -196,8 +196,10 @@ fun Chip(
         modifier = modifier
             .background(if (selected) Ink.Surface3 else Ink.Surface2, shape)
             .border(1.dp, if (selected) accent else Ink.Border, shape)
+            .heightIn(min = 48.dp)
             .clickable { onClick() }
-            .padding(horizontal = 14.dp, vertical = 9.dp),
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        contentAlignment = Alignment.Center,
     ) {
         Text(
             text = label,

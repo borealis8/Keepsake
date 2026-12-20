@@ -88,9 +88,18 @@ fun SettingsScreen(
             Text("Where your photos live", style = MaterialTheme.typography.titleMedium, color = Ink.Text)
             Spacer(Modifier.height(6.dp))
             Text(
-                "Keepsake reads photos through Android's folder picker and never copies them off the phone. " +
-                    "Faces are stored as small JSON records in the app's private storage; what you see in the preview " +
-                    "is decoded from your folder each time it is shown.",
+                "Keepsake reads photos through Android's folder picker and keeps the original in its folder. " +
+                    "A cropped copy is sent to the watch as WebP, made from pixels, so it carries no EXIF or " +
+                    "location data. Manual crop export writes a 384 px JPEG after stripping EXIF and other " +
+                    "metadata segments. Faces are stored as small JSON records in the app's private storage. " +
+                    "Android backup is off, so those records and private image caches stay out of backups.",
+                style = MaterialTheme.typography.bodySmall,
+                color = Ink.Muted,
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(
+                "The Wear OS Data Layer can route a transfer through Google Cloud when Bluetooth is not " +
+                    "available. Transfers are encrypted in transit.",
                 style = MaterialTheme.typography.bodySmall,
                 color = Ink.Muted,
             )
@@ -118,10 +127,17 @@ fun SettingsScreen(
             Spacer(Modifier.height(8.dp))
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 listOf(
-                    "Undo after a delete, back in its place in the list.",
-                    "Make a copy of a face, then change the copy.",
-                    "Search a folder by photo name.",
-                    "A warning when Android has dropped the folder grant.",
+                    "Framing: pan, zoom, background shade and clock height in the round preview.",
+                    "Saved faces: favourite, restore the previous face, and a draft suggestion after 8 new photos. " +
+                        "New faces start with Steps and Battery; faces saved before 1.0 with the old default " +
+                        "lanes load with Steps and Battery only.",
+                    "Reliable transfer: the edit queues while the watch is away, retries when it returns, " +
+                        "and shows Saved on watch only after the watch confirms.",
+                    "Privacy: the watch copy can be deleted from the phone, and the watch confirms it.",
+                    "Lean keeps a black ambient screen, minute updates and no seconds ring; the full face " +
+                        "stays one tap away.",
+                    "Accessibility: larger touch targets, TalkBack labels and buttons that replace dragging.",
+                    "Manual crop export: a 384 px JPEG for a compatible system photo face.",
                 ).forEach { line ->
                     Row {
                         Text("·", style = MaterialTheme.typography.bodySmall, color = Ink.Primary)

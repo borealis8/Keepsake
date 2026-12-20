@@ -53,6 +53,8 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
@@ -65,10 +67,13 @@ import com.keepsake.data.Face
 import com.keepsake.data.HandTone
 import com.keepsake.data.LANES
 import com.keepsake.data.LANE_SLOTS
+import com.keepsake.data.ManualExport
 import com.keepsake.data.PHOTO_PREVIEW_PX
 import com.keepsake.data.SecondsStyle
+import com.keepsake.data.TransferReceipt
+import com.keepsake.data.TransferStore
 import com.keepsake.data.enhanceStrength
-import com.keepsake.data.SyncResult
+import com.keepsake.data.DeleteResult
 import com.keepsake.data.Treatment
 import com.keepsake.data.WatchReport
 import com.keepsake.data.WearSync
@@ -103,6 +108,43 @@ fun DetailScreen(
     // than in a store: it describes the watch right now, not the face.
     var report by remember(face.id) { mutableStateOf<WatchReport?>(null) }
     var checking by remember(face.id) { mutableStateOf(false) }
+    val transfers = remember { TransferStore(context) }
+    var confirmInstall by remember { mutableStateOf(false) }
+    var confirmDeleteWatch by remember { mutableStateOf(false) }
+    var exportStatus by remember(face.id) { mutableStateOf<String?>(null) }
+    var statusOk by remember(face.id) { mutableStateOf(false) }
+    var watchName by remember(face.id) { mutableStateOf<String?>(null) }
+    val pending = transfers.pendingFor(face.id)
+    val receipt = transfers.receiptFor(face.id) ?: transfers.latestReceipt()
+
+    LaunchedEffect(face.id) {
+        watchName = WearSync.selectedWatchName(context)
+    }
+
+    fun install() {
+        if (sending) return
+        onSetActive()
+        sending = true
+        statusOk = false
+        status = "Sending to watch…"
+        scope.launch {
+            val outcome = transferFace(context, transfers, face)
+            status = when (outcome) {
+                is TransferOutcome.Confirmed -> {
+                    statusOk = true
+                    // Saved is the watch's ack; whether the dial is drawing it is
+                    // checked from its own report, separately.
+                    delay(1_200)
+                    report = WearSync.report(context) ?: report
+                    confirmedText(outcome.saved)
+                }
+                is TransferOutcome.Queued -> outcome.message
+                TransferOutcome.NoPhoto ->
+                    "Could not read that photo — reconnect the folder if it moved."
+            }
+            sending = false
+        }
+    }
 
     Column(Modifier.fillMaxSize()) {
         Row(
@@ -206,16 +248,37 @@ fun DetailScreen(
                         .padding(14.dp),
                 )
             }
+            Spacer(Modifier.height(8.dp))
+            SampleValuesNote()
 
-            Spacer(Modifier.height(20.dp))
+            Spacer(Modifier.height(16.dp))
             if (tab == "Design") {
-                DesignTab(face = face, bitmap = bitmap, onUpdate = onUpdate)
+                DesignTab(
+                    face = face,
+                    bitmap = bitmap,
+                    onUpdate = onUpdate,
+                    exportStatus = exportStatus,
+                    onExport = {
+                        exportStatus = "Exporting…"
+                        scope.launch {
+                            val path = ManualExport.save(context, face)
+                            exportStatus = if (path != null) {
+                                "Exported to $path (manual export)"
+                            } else {
+                                "Export failed — reconnect the folder if it moved."
+                            }
+                        }
+                    },
+                )
             } else {
                 WatchTab(
                     face = face,
                     bitmap = bitmap,
                     report = report,
                     checking = checking,
+                    watchName = watchName,
+                    receipt = receipt,
+                    onDeleteWatchCopy = { confirmDeleteWatch = true },
                     onCheck = {
                         if (!checking) {
                             checking = true
@@ -245,59 +308,72 @@ fun DetailScreen(
                     label = if (sending) "Sending…" else "Install on watch",
                     onClick = {
                         if (sending) return@PrimaryButton
-                        onSetActive()
-                        sending = true
-                        status = "Sending to watch…"
-                        scope.launch {
-                            // The watch may answer with the report it wrote before
-                            // this push; anything older than the send describes a
-                            // dial that no longer exists, so ask again.
-                            val pushedAt = System.currentTimeMillis()
-                            val result = WearSync.push(context, face)
-                            status = when (result) {
-                                is SyncResult.Sent -> "On your watch: ${result.watchName}" +
-                                    if (result.photoSent) {
-                                        " · ${result.bytes / 1024} KB photo"
-                                    } else {
-                                        " · photo already there, settings only"
-                                    }
-                                SyncResult.NoWatch -> "No watch connected yet"
-                                SyncResult.NoPhoto -> "Could not read that photo"
-                                is SyncResult.Failed -> "Not sent — ${result.message}"
-                            }
-                            if (result is SyncResult.Sent) {
-                                // A changed lane list makes the face restart itself, so
-                                // its report arrives a few seconds after the push, not
-                                // with it. Asking once, after that gap, is what turns
-                                // "sent" into "your watch is showing six lanes".
-                                status = "$status · checking the watch…"
-                                delay(1_500)
-                                var checked = WearSync.report(context)
-                                if (checked == null || checked.configAt < pushedAt) {
-                                    delay(1_500)
-                                    checked = WearSync.report(context) ?: checked
-                                }
-                                report = checked ?: report
-                                status = when (val fresh = checked) {
-                                    null -> "$status · it has not reported back yet"
-                                    else -> "$status · ${fresh.live} of ${fresh.lanes.size} lanes live"
-                                }
-                            }
-                            sending = false
-                        }
+                        // Ask before replacing whatever the watch shows now; the
+                        // wearer's saved designs on the phone are never touched.
+                        confirmInstall = true
                     },
                 )
+            }
+            if (pending != null) {
+                Spacer(Modifier.height(8.dp))
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Ink.Surface2, RoundedCornerShape(12.dp))
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                ) {
+                    Text(
+                        text = "Queued for ${pending.watchName}: “${pending.faceName}” — sends when the watch is reachable.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Ink.Text,
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                    ) {
+                        GhostButton(
+                            label = "Retry",
+                            onClick = {
+                                if (!sending) {
+                                    sending = true
+                                    statusOk = false
+                                    status = "Retrying queued edit…"
+                                    scope.launch {
+                                        val outcome = retryTransfer(context, transfers, pending)
+                                        status = when (outcome) {
+                                            is TransferOutcome.Confirmed -> {
+                                                statusOk = true
+                                                report = WearSync.report(context) ?: report
+                                                confirmedText(outcome.saved)
+                                            }
+                                            is TransferOutcome.Queued -> outcome.message
+                                            TransferOutcome.NoPhoto ->
+                                                "The queued photo could not be read. Cancel the edit and install again."
+                                        }
+                                        sending = false
+                                    }
+                                }
+                            },
+                            color = Ink.Primary,
+                        )
+                        GhostButton(
+                            label = "Cancel",
+                            onClick = {
+                                transfers.cancel(pending.watchId)
+                                statusOk = false
+                                status = "Canceled the queued edit. The watch keeps its previous face."
+                            },
+                            color = Ink.Muted,
+                        )
+                    }
+                }
             }
             if (status != null) {
                 Spacer(Modifier.height(8.dp))
                 Text(
                     text = status ?: "",
                     style = MaterialTheme.typography.bodySmall,
-                    color = if (status?.startsWith("Not") == true || status?.contains("No watch") == true) {
-                        Ink.Muted
-                    } else {
-                        Ink.Battery
-                    },
+                    color = if (statusOk) Ink.Battery else Ink.Muted,
                     textAlign = TextAlign.Center,
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -395,6 +471,75 @@ fun DetailScreen(
             textContentColor = Ink.Muted,
         )
     }
+
+    if (confirmInstall) {
+        AlertDialog(
+            onDismissRequest = { confirmInstall = false },
+            title = { Text("Replace the face on your watch?") },
+            text = {
+                Text(
+                    "Send “${face.name}” to ${watchName ?: "your watch"}? The face on the watch now is " +
+                        "replaced. Your saved designs stay on this phone.",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmInstall = false
+                    install()
+                }) { Text(if (face.leanInstalled) "Replace with Lean" else "Replace", color = Ink.Primary) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmInstall = false }) { Text("Cancel", color = Ink.Muted) }
+            },
+            containerColor = Ink.Surface,
+            titleContentColor = Ink.Text,
+            textContentColor = Ink.Muted,
+        )
+    }
+
+    if (confirmDeleteWatch) {
+        AlertDialog(
+            onDismissRequest = { confirmDeleteWatch = false },
+            title = { Text("Delete the watch copy?") },
+            text = {
+                Text(
+                    "Removes the photo Keepsake keeps on ${watchName ?: "your watch"}, including the " +
+                        "previous copy saved for undo. Your original photo and saved faces on this phone " +
+                        "are not touched. The watch confirms the delete.",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmDeleteWatch = false
+                    scope.launch {
+                        statusOk = false
+                        status = "Deleting the watch copy…"
+                        status = when (val result = WearSync.deleteWatchCopy(context)) {
+                            is DeleteResult.Deleted -> {
+                                transfers.recordDeleted(
+                                    transfers.latestReceipt()?.watchId ?: "watch",
+                                    result.watchName,
+                                    result.revision,
+                                )
+                                statusOk = true
+                                "Watch copy deleted · ${result.watchName} confirmed it"
+                            }
+                            is DeleteResult.NoConfirmation ->
+                                "Delete sent to ${result.watchName}, but no confirmation came back yet"
+                            DeleteResult.NoWatch -> "No watch connected — nothing was deleted"
+                            is DeleteResult.Failed -> "Not deleted — ${result.message}"
+                        }
+                    }
+                }) { Text("Delete watch copy", color = Ink.Primary) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDeleteWatch = false }) { Text("Keep", color = Ink.Muted) }
+            },
+            containerColor = Ink.Surface,
+            titleContentColor = Ink.Text,
+            textContentColor = Ink.Muted,
+        )
+    }
 }
 
 /**
@@ -480,8 +625,12 @@ private fun DesignTab(
     face: Face,
     bitmap: androidx.compose.ui.graphics.ImageBitmap?,
     onUpdate: (Face) -> Unit,
+    exportStatus: String?,
+    onExport: () -> Unit,
 ) {
     Column {
+        FramingControls(face = face, onUpdate = onUpdate)
+        Spacer(Modifier.height(20.dp))
         SectionHeader("Photo treatment", "From your folder")
         Spacer(Modifier.height(10.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -567,18 +716,29 @@ private fun DesignTab(
                             val selected = face.handColor == tone.argb
                             Box(
                                 modifier = Modifier
-                                    .size(32.dp)
+                                    .size(48.dp)
                                     .clip(RoundedCornerShape(999.dp))
-                                    .background(if (selected) Ink.Text else Color.Transparent)
                                     .clickable { onUpdate(face.copy(handColor = tone.argb)) }
-                                    .padding(3.dp),
+                                    .semantics {
+                                        contentDescription = "Digits colour ${tone.label}" +
+                                            if (selected) ", selected" else ""
+                                    },
+                                contentAlignment = Alignment.Center,
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .fillMaxSize()
+                                        .size(32.dp)
                                         .clip(RoundedCornerShape(999.dp))
-                                        .background(Color(tone.argb)),
-                                )
+                                        .background(if (selected) Ink.Text else Color.Transparent)
+                                        .padding(3.dp),
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .clip(RoundedCornerShape(999.dp))
+                                            .background(Color(tone.argb)),
+                                    )
+                                }
                             }
                         }
                     }
@@ -672,33 +832,45 @@ private fun DesignTab(
                 }
                 // Positions are fixed on the dial, so a lane moves by swapping with
                 // a neighbour: both positions get a new slot id, and the watch seeds
-                // each from the name now in it.
+                // each from the name now in it. Each control is a 48 dp target.
                 listOf(-1 to "↑", 1 to "↓").forEach { (step, glyph) ->
                     val target = index + step
                     val free = target in face.lanes.indices
-                    Text(
-                        text = glyph,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = if (free) Ink.Text else Ink.Muted.copy(alpha = 0.35f),
+                    Box(
                         modifier = Modifier
+                            .size(48.dp)
                             .clip(RoundedCornerShape(8.dp))
                             .clickable(enabled = free) {
                                 onUpdate(face.withLaneMoved(index, target))
                             }
-                            .padding(horizontal = 5.dp, vertical = 2.dp),
-                    )
+                            .semantics {
+                                contentDescription = if (step < 0) "Move ${complication.label} up" else "Move ${complication.label} down"
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = glyph,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = if (free) Ink.Text else Ink.Muted.copy(alpha = 0.35f),
+                        )
+                    }
                 }
                 // The lane sits where the design puts it, so the only other edit
                 // left is clearing this position.
-                Text(
-                    text = "✕",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = Ink.Text,
+                Box(
                     modifier = Modifier
+                        .size(48.dp)
                         .clip(RoundedCornerShape(8.dp))
                         .clickable { onUpdate(face.withLane(index, null)) }
-                        .padding(horizontal = 9.dp, vertical = 6.dp),
-                )
+                        .semantics { contentDescription = "Remove ${complication.label}" },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "✕",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Ink.Text,
+                    )
+                }
             }
         }
         if (face.complications.isEmpty()) {
@@ -761,6 +933,38 @@ private fun DesignTab(
             }
             Spacer(Modifier.height(6.dp))
         }
+
+        Spacer(Modifier.height(20.dp))
+        KeepsakeCard(background = Ink.Surface2) {
+            Text(
+                "Manual crop export",
+                style = MaterialTheme.typography.titleMedium,
+                color = Ink.Text,
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(
+                "For a compatible system photo watch face where one is available. The label is " +
+                    "manual export on purpose: this writes only the 384 × 384 JPEG background, " +
+                    "with no clock and no lanes. It is not the Keepsake watch face. The JPEG has " +
+                    "no location metadata, and your original stays in its folder.",
+                style = MaterialTheme.typography.bodySmall,
+                color = Ink.Muted,
+            )
+            Spacer(Modifier.height(12.dp))
+            SecondaryButton(
+                label = "Export 384 px JPEG (manual export)",
+                onClick = onExport,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            exportStatus?.let { line ->
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = line,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Ink.Muted,
+                )
+            }
+        }
     }
 }
 
@@ -770,9 +974,66 @@ private fun WatchTab(
     bitmap: androidx.compose.ui.graphics.ImageBitmap?,
     report: WatchReport?,
     checking: Boolean,
+    watchName: String?,
+    receipt: TransferReceipt?,
+    onDeleteWatchCopy: () -> Unit,
     onCheck: () -> Unit,
 ) {
     Column {
+        KeepsakeCard(background = Ink.Surface2) {
+            Text("Connection", style = MaterialTheme.typography.titleMedium, color = Ink.Text)
+            Spacer(Modifier.height(6.dp))
+            Text(
+                "Selected watch: ${watchName ?: "no watch found yet"}",
+                style = MaterialTheme.typography.bodyMedium,
+                color = Ink.Text,
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = when {
+                    receipt == null ->
+                        "No confirmed transfer yet. A transfer counts as saved only after the watch confirms it."
+                    receipt.deletedAt != null ->
+                        "Last confirmed: watch copy deleted at " +
+                            SimpleDateFormat("d MMM H:mm", Locale.US).format(Date(receipt.savedAt)) +
+                            " on ${receipt.watchName}."
+                    else ->
+                        "Last confirmed transfer: “${receipt.faceName}” at " +
+                            SimpleDateFormat("d MMM H:mm", Locale.US).format(Date(receipt.savedAt)) +
+                            " on ${receipt.watchName} · " +
+                            when (receipt.active) {
+                                true -> "active on the watch"
+                                false -> "saved, not yet drawn"
+                                null -> "active state not confirmed"
+                            }
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = Ink.Muted,
+            )
+            if (receipt != null) {
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SecondaryButton(
+                        label = "Delete watch copy",
+                        onClick = onDeleteWatchCopy,
+                    )
+                }
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "Deletes the photo copy and the previous copy on the watch, and waits for the watch to confirm. The original and your saved faces stay.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Ink.Muted,
+                )
+            }
+            Spacer(Modifier.height(6.dp))
+            Text(
+                "Edits queue while the watch is away and retry when it is reachable. Wear OS can route a " +
+                    "Data Layer transfer through Google Cloud when Bluetooth is unavailable; transfers are encrypted.",
+                style = MaterialTheme.typography.labelSmall,
+                color = Ink.Muted,
+            )
+        }
+        Spacer(Modifier.height(14.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             WatchState(face.copy(), bitmap, "Active", "Full colour, sample lanes", Modifier.weight(1f))
             WatchState(face.copy(), bitmap, "Ambient", "Photo ghost, dim wash, minute ticks", Modifier.weight(1f), ambient = true)
@@ -837,19 +1098,22 @@ private fun WatchTab(
 
         Spacer(Modifier.height(18.dp))
         KeepsakeCard {
-            Text("Two lanes, one face", style = MaterialTheme.typography.titleLarge, color = Ink.Text)
+            Text("Watch compatibility", style = MaterialTheme.typography.titleLarge, color = Ink.Text)
             Spacer(Modifier.height(8.dp))
             Text(
-                "Wear OS 5.1 ships Watch Face Format v3, and picking photos on the watch only arrives in v4. " +
-                    "Keepsake keeps the photo on the phone: a live lane for editing, and the Lean lane that flattens " +
-                    "this dial to one static, battery-first face.",
+                "The Keepsake watch face is a Wear OS canvas face for Wear OS 5 and below. Watch Face " +
+                    "Format v4 (the built-in photo picker) and Watch Face Push need Wear OS 6, so neither is " +
+                    "available on this watch generation. Keepsake keeps the photo on the phone and pushes " +
+                    "the flattened copy to its own face; a manual crop export is offered for a compatible " +
+                    "system photo face where one is available.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = Ink.Muted,
             )
             Spacer(Modifier.height(10.dp))
             Text(
                 "Install crops and treats this photo, then pushes it over the Wearable Data Layer to the " +
-                    "Keepsake watch face. The seven complication lanes there are filled from the watch's own picker.",
+                    "Keepsake watch face. The seven complication lanes there are filled from the watch's own picker. " +
+                    "Live keeps the full design; Lean keeps a black ambient dial, minute updates and no seconds ring.",
                 style = MaterialTheme.typography.bodySmall,
                 color = Ink.Muted,
             )

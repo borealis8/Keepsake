@@ -44,6 +44,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import com.keepsake.data.FaceStore
+import com.keepsake.data.FolderAccess
 import com.keepsake.data.PhotoQuery
 import com.keepsake.data.PhotoRef
 import com.keepsake.data.Photos
@@ -68,6 +69,8 @@ fun FoldersScreen(
     val shown = PhotoQuery.filter(photos, query)
     // Retry changes this key because re-setting the same folder URI is a no-op.
     var reload by remember { mutableIntStateOf(0) }
+    val access = remember(store.folderUri, reload) { Photos.access(context, store.folderUri) }
+    val newPhotos = store.newPhotoCount(photos.size)
 
     LaunchedEffect(store.folderUri, reload) {
         val uri = store.folderUri
@@ -76,7 +79,14 @@ fun FoldersScreen(
             return@LaunchedEffect
         }
         loading = true
-        photos = withContext(Dispatchers.IO) { Photos.list(context, Uri.parse(uri)) }
+        photos = withContext(Dispatchers.IO) {
+            if (Photos.access(context, uri) == FolderAccess.Granted) {
+                Photos.list(context, Uri.parse(uri))
+            } else {
+                emptyList()
+            }
+        }
+        store.notePhotoCount(photos.size)
         loading = false
     }
 
@@ -150,6 +160,53 @@ fun FoldersScreen(
                 PrimaryButton("Pick a folder", onClick = onPickFolder)
             }
         } else {
+            if (access == FolderAccess.Lost) {
+                KeepsakeCard(background = Ink.Surface2) {
+                    Text(
+                        "Reconnect folder",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = Ink.Text,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "Android no longer grants access to this folder. Your saved designs are kept. " +
+                            "Pick the folder again to restore it.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Ink.Muted,
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    PrimaryButton("Reconnect folder", onClick = onPickFolder)
+                }
+                Spacer(Modifier.height(12.dp))
+            }
+            if (store.autoFace && access != FolderAccess.Lost && newPhotos >= 8 && photos.isNotEmpty()) {
+                KeepsakeCard(background = Ink.Surface2) {
+                    Text(
+                        "$newPhotos new photos",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = Ink.Text,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "Draft a face from ${photos.first().name}? Your current face stays on the watch " +
+                            "until you install the new one.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Ink.Muted,
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        PrimaryButton(
+                            "Draft this face",
+                            onClick = {
+                                store.acceptSuggestion(photos.size)
+                                onOpenPhoto(photos.first())
+                            },
+                        )
+                        GhostButton("Not now", onClick = { store.acceptSuggestion(photos.size) })
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+            }
             KeepsakeCard {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {

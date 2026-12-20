@@ -3,7 +3,9 @@ package com.keepsake.ui
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -38,6 +40,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -131,6 +135,12 @@ fun ComposeScreen(
                         onFocus = { x, y ->
                             draft = draft.copy(focusX = x, focusY = y)
                         },
+                        onDrag = { dx, dy ->
+                            draft = draft.copy(
+                                focusX = (draft.focusX - dx * 0.6f).coerceIn(0f, 1f),
+                                focusY = (draft.focusY - dy * 0.6f).coerceIn(0f, 1f),
+                            )
+                        },
                     )
                 }
                 Spacer(Modifier.height(16.dp))
@@ -163,7 +173,9 @@ fun ComposeScreen(
                     }
                 }
 
-                Spacer(Modifier.height(26.dp))
+                Spacer(Modifier.height(22.dp))
+                FramingControls(face = draft, onUpdate = { draft = it })
+                Spacer(Modifier.height(20.dp))
                 OptionsCard(
                     draft = draft,
                     onLayout = { draft = draft.copy(layout = it) },
@@ -195,10 +207,15 @@ private fun CropDial(
     face: Face,
     bitmap: androidx.compose.ui.graphics.ImageBitmap?,
     onFocus: (Float, Float) -> Unit,
+    onDrag: (Float, Float) -> Unit,
 ) {
     Box(
         modifier = Modifier
             .size(240.dp)
+            .semantics {
+                contentDescription =
+                    "Circular photo preview. Tap to centre the photo, drag to pan, or use the framing controls below."
+            }
             .pointerInput(Unit) {
                 detectTapGestures { offset ->
                     val w = size.width.toFloat().coerceAtLeast(1f)
@@ -207,6 +224,14 @@ private fun CropDial(
                         (offset.x / w).coerceIn(0f, 1f),
                         (offset.y / h).coerceIn(0f, 1f),
                     )
+                }
+            }
+            .pointerInput(Unit) {
+                detectDragGestures { change, dragAmount ->
+                    change.consume()
+                    val w = size.width.toFloat().coerceAtLeast(1f)
+                    val h = size.height.toFloat().coerceAtLeast(1f)
+                    onDrag(dragAmount.x / w, dragAmount.y / h)
                 }
             },
         contentAlignment = Alignment.Center,
@@ -336,26 +361,35 @@ private fun OptionsCard(
                             val selected = draft.handColor == tone.argb
                             Box(
                                 modifier = Modifier
-                                    .size(28.dp)
+                                    .size(48.dp)
                                     .clip(CircleShape)
-                                    .background(Color(tone.argb))
-                                    .border(
-                                        width = if (selected) 2.dp else 1.dp,
-                                        color = if (selected) Ink.Accent else Ink.Border,
-                                        shape = CircleShape,
-                                    )
-                                    .pointerInput(tone) {
-                                        detectTapGestures { onHandColor(tone.argb) }
+                                    .clickable { onHandColor(tone.argb) }
+                                    .semantics {
+                                        contentDescription = "Digits colour ${tone.label}" +
+                                            if (selected) ", selected" else ""
                                     },
                                 contentAlignment = Alignment.Center,
                             ) {
-                                if (selected) {
-                                    Box(
-                                        Modifier
-                                            .size(8.dp)
-                                            .clip(CircleShape)
-                                            .background(Ink.Background),
-                                    )
+                                Box(
+                                    modifier = Modifier
+                                        .size(32.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(tone.argb))
+                                        .border(
+                                            width = if (selected) 2.dp else 1.dp,
+                                            color = if (selected) Ink.Accent else Ink.Border,
+                                            shape = CircleShape,
+                                        ),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    if (selected) {
+                                        Box(
+                                            Modifier
+                                                .size(8.dp)
+                                                .clip(CircleShape)
+                                                .background(Ink.Background),
+                                        )
+                                    }
                                 }
                             }
                         }

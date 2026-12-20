@@ -1,18 +1,18 @@
 /** Everything on this page that claims a number comes from here. */
 
 export const apk = {
-  file: "keepsake-0.2.0.apk",
-  bytes: 2_286_233,
-  sha256: "36522f3a8c47d02729c3e3dbc039d1ee4648fd063a5b075b1c93b6d3fe0d1fa3",
-  built: "2026-12-15",
+  file: "keepsake-1.0.0.apk",
+  bytes: 2_361_125,
+  sha256: "44e4f22fa58578c98556ddd4861b03d192c328e34c3811c4b470ee7debd1a504",
+  built: "2026-12-20",
 };
 
 /** The watch side: the phone app pushes the face, this draws it. */
 export const wearApk = {
-  file: "keepsake-wear-0.2.0.apk",
-  bytes: 1_805_742,
-  sha256: "03b9f9e24547e9a53a0f1e1c92c9c43b9fcf631b2c9ed5e0603e3e3ad6e6018d",
-  built: "2026-12-15",
+  file: "keepsake-wear-1.0.0.apk",
+  bytes: 1_810_358,
+  sha256: "971a56bd9d7e57afe980535c880e6b2ad51731dedfebc47cc1eaca89716a0434",
+  built: "2026-12-20",
 };
 
 export type Measurement = {

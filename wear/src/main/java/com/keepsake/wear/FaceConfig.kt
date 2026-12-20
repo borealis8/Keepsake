@@ -31,6 +31,12 @@ data class FaceConfig(
     val photoHash: String = "",
     /** [SECONDS_RING] or [SECONDS_HAND]; only drawn when ticking every second. */
     val secondsStyle: String = SECONDS_RING,
+    /** The phone's transfer revision this config came from. */
+    val revision: Long = 0L,
+    /** Black veil over the photo, 0..0.85, so the dial data stays readable. */
+    val shade: Float = 0f,
+    /** Clock baseline as a fraction of the dial radius below centre. */
+    val clockY: Float = 0.36f,
 ) {
     /** Whether the lane at [index] was pinned on the phone; false when unknown. */
     fun pinned(index: Int): Boolean = pins.getOrElse(index) { false }
@@ -106,7 +112,19 @@ object FaceCache {
     /** Where the face publishes what its lanes hold, for the phone to read. */
     const val REPORT_PATH = "/keepsake/report"
 
+    /** Where the phone asks to delete the watch's copies of the photo. */
+    const val DELETE_PATH = "/keepsake/delete"
+
+    /** Where the watch confirms a save or a delete. */
+    const val ACK_PATH = "/keepsake/ack"
+
     fun photoFile(context: Context): File = File(context.filesDir, "face.png")
+
+    /** One previous photo, kept for rollback and removed with the copy on delete. */
+    fun previousPhotoFile(context: Context): File = File(context.filesDir, "face-prev.png")
+
+    /** An incoming photo lands here and is decoded before it replaces the dial. */
+    fun stagingPhotoFile(context: Context): File = File(context.filesDir, "face-staging.png")
     fun configFile(context: Context): File = File(context.filesDir, "face.json")
 
     /** What the running face says it is showing, answered to the phone on request. */
@@ -129,6 +147,9 @@ object FaceCache {
                 updatedAt = json.optLong("updatedAt", 0L),
                 photoHash = json.optString("photoHash", ""),
                 secondsStyle = json.optString("secondsStyle", FaceConfig.SECONDS_RING),
+                revision = json.optLong("revision", 0L),
+                shade = json.optDouble("shade", 0.0).toFloat().coerceIn(0f, 0.85f),
+                clockY = json.optDouble("clockY", 0.36).toFloat().coerceIn(0.15f, 0.5f),
             )
         }.getOrDefault(FaceConfig())
     }
@@ -178,6 +199,9 @@ object FaceCache {
             .put("updatedAt", config.updatedAt)
             .put("photoHash", config.photoHash)
             .put("secondsStyle", config.secondsStyle)
+            .put("revision", config.revision)
+            .put("shade", config.shade.toDouble())
+            .put("clockY", config.clockY.toDouble())
         configFile(context).writeText(json.toString())
     }
 }

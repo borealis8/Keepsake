@@ -959,6 +959,13 @@ private class PhotoFaceRenderer(
             }
         }
 
+        // The photo shade the phone chose, over the photo and under the type.
+        if (config.shade > 0f && !(ambient && config.flatAmbient)) {
+            scrimPaint.color = Color.argb((config.shade.coerceIn(0f, 0.85f) * 255f).toInt(), 0, 0, 0)
+            canvas.drawRect(0f, 0f, w, h, scrimPaint)
+        }
+
+        val clockY = config.clockY.coerceIn(0.15f, 0.5f)
         datePaint.textSize = radius * 0.10f
         datePaint.color = if (ambient) Color.rgb(126, 122, 116) else Color.rgb(246, 241, 233)
         // A soft dark halo, so the cream line survives a bright sky in the photo.
@@ -967,11 +974,11 @@ private class PhotoFaceRenderer(
         } else {
             datePaint.setShadowLayer(radius * 0.02f, 0f, radius * 0.01f, 0xCC000000.toInt())
         }
-        canvas.drawText(time.format(dateFormat), cx, cy - radius * 0.22f, datePaint)
+        canvas.drawText(time.format(dateFormat), cx, cy + radius * (clockY - 0.58f), datePaint)
 
         timePaint.textSize = radius * 0.50f
         timePaint.color = if (ambient) Color.rgb(150, 145, 138) else config.handColor
         val label = time.format(timeFormat)
-        canvas.drawText(label, cx, cy + radius * 0.36f, timePaint)
+        canvas.drawText(label, cx, cy + radius * clockY, timePaint)
     }
 }

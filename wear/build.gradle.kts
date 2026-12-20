@@ -13,7 +13,7 @@ android {
         applicationId = "com.keepsake"
         minSdk = 30
         targetSdk = 34
-        versionCode = 2
+        versionCode = 3
         versionName = rootProject.extra["keepsakeVersion"] as String
     }
 

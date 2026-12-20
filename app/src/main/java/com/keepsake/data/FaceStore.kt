@@ -54,6 +54,17 @@ class FaceStore(
     var autoFace by mutableStateOf(true)
         private set
 
+    /** The face that was active before the current one, for one-tap restore. */
+    var previousActiveId by mutableStateOf<String?>(null)
+        private set
+
+    /**
+     * How many photos the folder held when the wearer last looked. Eight more
+     * than this is the cue for a suggested draft. -1 means no count seen yet.
+     */
+    var autoBaseCount by mutableStateOf(-1)
+        private set
+
     /**
      * The last delete, kept until it is undone or dismissed. One delete is
      * recoverable; the bar says which, and a second delete replaces it.
@@ -78,7 +89,45 @@ class FaceStore(
     }
 
     fun activate(id: String?) {
+        if (id != null && id != activeId) {
+            previousActiveId = activeId?.takeIf { prev -> faces.any { it.id == prev } }
+        }
         activeId = id
+        persist()
+    }
+
+    /**
+     * Puts the previous face back as the active one in a single tap. The face
+     * that was active becomes the previous one, so a second tap swaps back.
+     */
+    fun restorePrevious(): String? {
+        val previous = previousActiveId?.takeIf { prev -> faces.any { it.id == prev } } ?: return null
+        val old = activeId
+        previousActiveId = old?.takeIf { oldId -> oldId != previous && faces.any { it.id == oldId } }
+        activeId = previous
+        persist()
+        return previous
+    }
+
+    fun toggleFavorite(id: String) {
+        faces = faces.map { face -> if (face.id == id) face.copy(favorite = !face.favorite) else face }
+        persist()
+    }
+
+    /** Records the folder's photo count the first time it is read after a pick. */
+    fun notePhotoCount(count: Int) {
+        if (count < 0 || autoBaseCount >= 0) return
+        autoBaseCount = count
+        persist()
+    }
+
+    /** New photos since the baseline the wearer last acted on. */
+    fun newPhotoCount(count: Int): Int =
+        if (autoBaseCount < 0) 0 else (count - autoBaseCount).coerceAtLeast(0)
+
+    /** Clears the draft suggestion until eight further new photos arrive. */
+    fun acceptSuggestion(count: Int) {
+        autoBaseCount = count
         persist()
     }
 
@@ -168,8 +217,10 @@ class FaceStore(
     }
 
     fun setFolder(uri: String?, name: String?) {
+        val changed = uri != folderUri
         folderUri = uri
         folderName = name
+        if (changed) autoBaseCount = -1
         persist()
     }
 
@@ -187,27 +238,41 @@ class FaceStore(
     private fun persist() {
         runCatching {
             val root = JSONObject()
+            root.put("schema", SCHEMA_VERSION)
             root.put("faces", JSONArray(faces.map(::encodeFace)))
             root.put("activeId", activeId ?: JSONObject.NULL)
+            root.put("previousActiveId", previousActiveId ?: JSONObject.NULL)
             root.put("folderUri", folderUri ?: JSONObject.NULL)
             root.put("folderName", folderName ?: JSONObject.NULL)
             root.put("autoFace", autoFace)
+            root.put("autoBaseCount", autoBaseCount)
             file().writeText(root.toString())
         }
     }
 
+    private fun backupFile(): File = File(appContext.filesDir, "keepsake.v1-backup.json")
+
     private fun load() {
         runCatching {
             val source = file().takeIf { it.exists() } ?: return
-            val root = JSONObject(source.readText())
+            val text = source.readText()
+            val root = JSONObject(text)
+            // An older record is copied aside before it is touched, so a failed
+            // upgrade can be rolled back by putting the backup back.
+            if (!root.has("schema") || root.optInt("schema", 0) < SCHEMA_VERSION) {
+                runCatching { backupFile().writeText(text) }
+            }
             val array = root.optJSONArray("faces") ?: JSONArray()
             faces = (0 until array.length()).mapNotNull { index ->
                 runCatching { decodeFace(array.getJSONObject(index)) }.getOrNull()
             }
             activeId = root.optString("activeId").takeIf { it.isNotEmpty() && it != "null" }
+            previousActiveId = root.optString("previousActiveId")
+                .takeIf { it.isNotEmpty() && it != "null" && faces.any { face -> face.id == it } }
             folderUri = root.optString("folderUri").takeIf { it.isNotEmpty() && it != "null" }
             folderName = root.optString("folderName").takeIf { it.isNotEmpty() && it != "null" }
             autoFace = root.optBoolean("autoFace", true)
+            autoBaseCount = root.optInt("autoBaseCount", -1)
         }
     }
 
@@ -242,6 +307,20 @@ class FaceStore(
         )
         put("leanInstalled", face.leanInstalled)
         put("createdAt", face.createdAt)
+        put("favorite", face.favorite)
+        put("shade", face.shade.toDouble())
+        put("clockY", face.clockY.toDouble())
+        face.fullLean?.let { saved ->
+            put(
+                "fullLean",
+                JSONObject().apply {
+                    put("dimAmbient", saved.dimAmbient)
+                    put("minuteHands", saved.minuteHands)
+                    put("sixteenColour", saved.sixteenColour)
+                    put("flatAmbient", saved.flatAmbient)
+                },
+            )
+        }
     }
 
     private fun decodeFace(json: JSONObject): Face {
@@ -265,11 +344,16 @@ class FaceStore(
         val savedPins = json.optJSONArray("lanePins")?.let { array ->
             (0 until minOf(array.length(), LANES)).map { array.optBoolean(it, false) }
         }.orEmpty()
-        val positions = when {
-            json.has("lanes") -> ((lanes ?: emptyList()) + List(LANES) { null }).take(LANES)
-            packed.isNotEmpty() -> (packed + List(LANES) { null }).take(LANES)
-            else -> Face.DEFAULT_LANES
-        }
+        val positions = migrateStoredLanes(
+            when {
+                // An old default face stored Steps, Battery and Date; the rows load
+                // as the new default (Steps and Battery only). Any other saved
+                // arrangement is kept, including an empty lane list.
+                json.has("lanes") -> lanes ?: emptyList()
+                packed.isNotEmpty() -> packed
+                else -> Face.DEFAULT_LANES
+            },
+        )
         val leanJson = json.optJSONObject("lean")
         val lean = LeanConfig(
             dimAmbient = leanJson?.optBoolean("dimAmbient", true) ?: true,
@@ -278,6 +362,15 @@ class FaceStore(
             flatAmbient = leanJson?.optBoolean("flatAmbient", leanJson.optBoolean("noTiltFade", false))
                 ?: false,
         )
+        val fullLeanJson = json.optJSONObject("fullLean")
+        val fullLean = fullLeanJson?.let { saved ->
+            LeanConfig(
+                dimAmbient = saved.optBoolean("dimAmbient", true),
+                minuteHands = saved.optBoolean("minuteHands", true),
+                sixteenColour = saved.optBoolean("sixteenColour", true),
+                flatAmbient = saved.optBoolean("flatAmbient", false),
+            )
+        }
         return Face(
             id = json.getString("id"),
             name = json.getString("name"),
@@ -301,6 +394,10 @@ class FaceStore(
             lean = lean,
             leanInstalled = json.optBoolean("leanInstalled", false),
             createdAt = json.optLong("createdAt", System.currentTimeMillis()),
+            favorite = json.optBoolean("favorite", false),
+            shade = json.optDouble("shade", 0.0).toFloat().coerceIn(0f, 0.85f),
+            clockY = json.optDouble("clockY", 0.36).toFloat().coerceIn(0.15f, 0.5f),
+            fullLean = fullLean,
         )
     }
 
@@ -310,5 +407,8 @@ class FaceStore(
     companion object {
         /** Long enough to notice a mis-tap, short enough not to linger. */
         const val UNDO_WINDOW_MS = 8_000L
+
+        /** Current Keepsake record layout; older files are backed up on load. */
+        const val SCHEMA_VERSION = 2
     }
 }

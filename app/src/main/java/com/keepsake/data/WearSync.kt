@@ -13,29 +13,58 @@ import com.google.android.gms.wearable.PutDataMapRequest
 import com.google.android.gms.wearable.Wearable
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.security.MessageDigest
+import java.util.Base64
 
 /** What happened when a face was sent to the watch. */
 sealed interface SyncResult {
     /**
-     * The face reached the paired watch. [watchName] is the node's display name,
-     * [bytes] the photo frame's size when one was encoded, and [photoSent] false
-     * when the watch already held this exact photo and only settings travelled.
+     * The watch confirmed it validated and saved [revision]. [active] is true
+     * when the dial's report is already built from that revision, false when it
+     * is saved but not yet drawing, and null when no report came back.
      */
-    data class Sent(val watchName: String, val bytes: Int, val photoSent: Boolean) : SyncResult
+    data class Saved(
+        val watchId: String,
+        val watchName: String,
+        val revision: Long,
+        val bytes: Int,
+        val photoSent: Boolean,
+        val active: Boolean?,
+    ) : SyncResult
+
+    /** The item reached the data layer but the watch did not confirm in time. */
+    data class NoConfirmation(
+        val watchId: String,
+        val watchName: String,
+        val revision: Long,
+        val bytes: Int,
+        val photoSent: Boolean,
+    ) : SyncResult
 
     data object NoWatch : SyncResult
     data object NoPhoto : SyncResult
-    data class Failed(val message: String) : SyncResult
+
+    data class Failed(val message: String, val companionMissing: Boolean = false) : SyncResult
+}
+
+/** What happened when the wearer asked to delete the watch's copy of the photo. */
+sealed interface DeleteResult {
+    data class Deleted(val watchName: String, val revision: Long) : DeleteResult
+    data class NoConfirmation(val watchName: String, val revision: Long) : DeleteResult
+    data object NoWatch : DeleteResult
+    data class Failed(val message: String) : DeleteResult
 }
 
 /**
- * The frame [WearSync.push] sends: the flattened bitmap that was encoded, and
- * the encoded asset itself. [bytes] is plain data and stays valid after
+ * The frame [WearSync.push] would send: the flattened bitmap that was encoded
+ * and the encoded asset itself. [bytes] is plain data and stays valid after
  * [recycle]; the bitmap does not.
  */
 class OutgoingFrame(val bitmap: Bitmap, val bytes: ByteArray) {
@@ -45,20 +74,55 @@ class OutgoingFrame(val bitmap: Bitmap, val bytes: ByteArray) {
 }
 
 /**
+ * One transfer, fully built and safe to store. The settings travel as JSON and
+ * the encoded WebP is kept beside them, so a queued edit can be sent after the
+ * app restarts without reading the folder again.
+ */
+class FacePayload(
+    val revision: Long,
+    val photoHash: String,
+    val photoBytes: ByteArray,
+    val settings: JSONObject,
+) {
+    fun toJson(): JSONObject = JSONObject(settings.toString())
+        .put("revision", revision)
+        .put("photoHash", photoHash)
+        .put("photoB64", Base64.getEncoder().encodeToString(photoBytes))
+
+    companion object {
+        fun fromJson(json: JSONObject): FacePayload {
+            val settings = JSONObject(json.toString())
+            val photo = json.optString("photoB64")
+            settings.remove("photoB64")
+            return FacePayload(
+                revision = json.optLong("revision", json.optLong("updatedAt", System.currentTimeMillis())),
+                photoHash = json.optString("photoHash"),
+                photoBytes = runCatching { Base64.getDecoder().decode(photo) }.getOrDefault(ByteArray(0)),
+                settings = settings,
+            )
+        }
+    }
+}
+
+/**
  * Sends a face to the watch over the Wearable Data Layer, the same route Facer
  * uses: the photo is cropped, treated and scaled here so the watch only has to
  * draw one bitmap, and the settings travel beside it as a small data map.
  *
- * Three things keep the channel from stalling. The photo is encoded to a byte
- * ceiling rather than a fixed quality, so a busy frame cannot arrive as a
- * 300 KB asset on a Bluetooth link — and the ceiling is the Data Layer's own
- * 100 KB limit, because an item over it is rejected rather than sent slowly.
- * The frame is hashed: when the watch already holds this exact photo, a re-push
- * carries the settings alone. And the watch is asked what it is showing
- * afterwards, so "sent" is not mistaken for "arrived with values".
+ * Every transfer carries a revision and the photo digest. The watch stages and
+ * validates the image before it replaces the old one, keeps the previous copy
+ * for rollback, ignores an older revision and confirms a save with an ack. The
+ * phone reports "Saved on watch" only after that ack, then asks separately
+ * whether the dial is drawing the new revision.
  */
 object WearSync {
     const val PATH = "/keepsake/face"
+
+    /** The watch publishes its save confirmation here. */
+    const val PATH_ACK = "/keepsake/ack"
+
+    /** The phone asks the watch to delete its stored copies here. */
+    const val PATH_DELETE = "/keepsake/delete"
 
     private const val TAG = "KeepsakeSync"
 
@@ -86,77 +150,194 @@ object WearSync {
     /** A watch that does not answer within this is treated as holding no photo. */
     private const val QUERY_WAIT_MS = 1_500L
 
+    /** How long the phone waits for the watch's save ack before offering retry. */
+    private const val ACK_WAIT_MS = 9_000L
+
     /** Long enough for a face that restarted itself to draw once and report. */
     private const val REPORT_WAIT_MS = 6_000L
 
-    suspend fun push(context: Context, face: Face): SyncResult = withContext(Dispatchers.IO) {
-        if (!playServicesReady(context)) return@withContext SyncResult.Failed(noServices())
+    @Volatile
+    private var lastRevision = 0L
 
+    /** A strictly increasing revision for the next edit. */
+    @Synchronized
+    fun nextRevision(): Long {
+        val now = System.currentTimeMillis()
+        lastRevision = if (now > lastRevision) now else lastRevision + 1
+        return lastRevision
+    }
+
+    /** The display name of the watch the phone would send to, or null. */
+    suspend fun selectedWatchName(context: Context): String? = withContext(Dispatchers.IO) {
+        runCatching { watchNode(context)?.displayName?.takeIf { it.isNotBlank() } }.getOrNull()
+    }
+
+    /** Builds a transfer for [face] at [revision] without contacting the watch. */
+    suspend fun prepare(context: Context, face: Face, revision: Long): FacePayload? =
+        withContext(Dispatchers.IO) {
+            val frame = outgoingFrame(context, face) ?: return@withContext null
+            val bytes = frame.bytes
+            frame.recycle()
+            val hash = sha256(bytes)
+            val lanes = face.lanes.take(LANES).map { it?.name ?: "" }
+            val pins = String(CharArray(LANES) { index -> if (face.isPinned(index)) '1' else '0' })
+            val settings = JSONObject().apply {
+                put("name", face.name)
+                put("handColor", face.handColor)
+                put("complications", JSONArray(lanes))
+                put("lanePins", pins)
+                face.complications.firstOrNull()?.let { put("complication", it.name) }
+                put("dimAmbient", face.lean.dimAmbient)
+                put("minuteResolution", face.lean.minuteHands)
+                put("flatAmbient", face.lean.flatAmbient)
+                put("layout", face.layout.name)
+                put("updatedAt", revision)
+                put("secondsStyle", face.secondsStyle.name)
+                put("shade", face.shade.toDouble())
+                put("clockY", face.clockY.toDouble())
+            }
+            FacePayload(revision, hash, bytes, settings)
+        }
+
+    /** Sends an already-built payload and waits for the watch to confirm the save. */
+    suspend fun send(context: Context, payload: FacePayload): SyncResult = withContext(Dispatchers.IO) {
+        if (!playServicesReady(context)) {
+            return@withContext SyncResult.Failed(noServices(), companionMissing = true)
+        }
         val node = try {
             watchNode(context)
         } catch (error: Exception) {
-            // The Wearable API needs the Wear OS app's background services.
             Log.w(TAG, "Could not list watch nodes", error)
-            return@withContext SyncResult.Failed("Open the Wear OS app on this phone, then try again")
+            return@withContext SyncResult.Failed(
+                "Open the Wear OS app on this phone, then try again",
+                companionMissing = true,
+            )
         } ?: return@withContext SyncResult.NoWatch
+        val watchName = node.displayName.takeIf { it.isNotBlank() } ?: "your watch"
 
-        val frame = outgoingFrame(context, face)
-            ?: return@withContext SyncResult.NoPhoto
-        val bytes = frame.bytes
-        frame.recycle()
-
-        val hash = sha256(bytes)
-        // A reinstalled watch app comes back with no photo and no face.json, so
-        // the phone's own memory of what it sent cannot decide this: ask the
-        // watch what it actually holds, and send the frame when it holds nothing
-        // or something else.
+        // Ask the watch what it actually holds: a reinstalled watch app has no
+        // photo and no face.json, so the phone's memory of what it sent cannot
+        // decide this.
         val heldHash = ask(context, node.id, PATH_PHOTO_QUERY, QUERY_WAIT_MS).orEmpty()
-        val sendPhoto = heldHash != hash
+        val sendPhoto = heldHash != payload.photoHash
 
-        val request = PutDataMapRequest.create(PATH).apply {
-            setUrgent()
-            dataMap.putString("name", face.name)
-            dataMap.putInt("handColor", face.handColor.toInt())
-            dataMap.putStringArrayList(
-                "complications",
-                // Positional, blank where the face leaves a lane empty: the watch
-                // creates one slot per position, so removing a lane must not slide
-                // the lanes below it into a slot bound to something else.
-                ArrayList(face.lanes.take(LANES).map { it?.name ?: "" }),
-            )
-            // One character per position alongside the names, because a DataMap
-            // carries no boolean array: '1' is a lane the wearer pinned here.
-            dataMap.putString(
-                "lanePins",
-                String(CharArray(LANES) { index -> if (face.isPinned(index)) '1' else '0' }),
-            )
-            // Kept so a watch still on the older build fills its first lane. A face
-            // with no lanes sends none, rather than a "Date" it never showed.
-            face.complications.firstOrNull()?.let { dataMap.putString("complication", it.name) }
-            dataMap.putBoolean("dimAmbient", face.lean.dimAmbient)
-            dataMap.putBoolean("minuteResolution", face.lean.minuteHands)
-            dataMap.putBoolean("flatAmbient", face.lean.flatAmbient)
-            dataMap.putString("layout", face.layout.name)
-            dataMap.putLong("updatedAt", System.currentTimeMillis())
-            dataMap.putString("photoHash", hash)
-            dataMap.putString("secondsStyle", face.secondsStyle.name)
-            if (sendPhoto) dataMap.putAsset("photo", Asset.createFromBytes(bytes))
-        }
-
+        val request = requestFor(payload, sendPhoto)
         runCatching {
             Wearable.getDataClient(context)
                 .putDataItem(request.asPutDataRequest().setUrgent())
                 .await()
-        }.fold(
-            onSuccess = {
-                SyncResult.Sent(
-                    watchName = node.displayName.takeIf { it.isNotBlank() } ?: "your watch",
-                    bytes = bytes.size,
-                    photoSent = sendPhoto,
+        }.onFailure {
+            return@withContext SyncResult.Failed(it.message ?: "Could not reach the watch")
+        }
+
+        val ack = awaitAck(context, payload.revision)
+            ?: return@withContext SyncResult.NoConfirmation(
+                node.id, watchName, payload.revision, payload.photoBytes.size, sendPhoto,
+            )
+        if (!ack.saved) {
+            return@withContext SyncResult.Failed(
+                "The watch did not save it" + if (ack.error.isNotBlank()) " — ${ack.error}" else "",
+            )
+        }
+        // Saved is confirmed by the ack; whether the dial is drawing it is a
+        // separate question, answered by the face's own report.
+        delay(600)
+        val current = report(context, 2_500)
+        val active = current?.let { it.configAt >= payload.revision }
+        SyncResult.Saved(node.id, watchName, payload.revision, payload.photoBytes.size, sendPhoto, active)
+    }
+
+    /** One-call push: builds the payload at [revision] and sends it. */
+    suspend fun push(context: Context, face: Face, revision: Long = nextRevision()): SyncResult {
+        val payload = prepare(context, face, revision) ?: return SyncResult.NoPhoto
+        return send(context, payload)
+    }
+
+    /** Asks the watch to delete its current and previous photo copies. */
+    suspend fun deleteWatchCopy(context: Context, revision: Long = nextRevision()): DeleteResult =
+        withContext(Dispatchers.IO) {
+            if (!playServicesReady(context)) {
+                return@withContext DeleteResult.Failed(noServices())
+            }
+            val node = runCatching { watchNode(context) }.getOrNull() ?: return@withContext DeleteResult.NoWatch
+            val watchName = node.displayName.takeIf { it.isNotBlank() } ?: "your watch"
+            val request = PutDataMapRequest.create(PATH_DELETE).apply {
+                setUrgent()
+                dataMap.putLong("revision", revision)
+            }
+            runCatching {
+                Wearable.getDataClient(context).putDataItem(request.asPutDataRequest().setUrgent()).await()
+            }.onFailure {
+                return@withContext DeleteResult.Failed(it.message ?: "Could not reach the watch")
+            }
+            val ack = awaitAck(context, revision)
+                ?: return@withContext DeleteResult.NoConfirmation(watchName, revision)
+            if (!ack.deleted) {
+                return@withContext DeleteResult.Failed(
+                    "The watch did not confirm the delete" +
+                        if (ack.error.isNotBlank()) " — ${ack.error}" else "",
                 )
-            },
-            onFailure = { SyncResult.Failed(it.message ?: "Could not reach the watch") },
-        )
+            }
+            DeleteResult.Deleted(watchName, revision)
+        }
+
+    private fun requestFor(payload: FacePayload, includePhoto: Boolean): PutDataMapRequest {
+        val json = payload.settings
+        val request = PutDataMapRequest.create(PATH).apply {
+            setUrgent()
+            dataMap.putString("name", json.optString("name", "Keepsake"))
+            dataMap.putInt("handColor", json.optInt("handColor", 0xFFE9B98A.toInt()))
+            val lanes = json.optJSONArray("complications") ?: JSONArray()
+            dataMap.putStringArrayList(
+                "complications",
+                ArrayList((0 until lanes.length()).map { lanes.optString(it) }),
+            )
+            dataMap.putString("lanePins", json.optString("lanePins", "0000000"))
+            json.optString("complication").takeIf { it.isNotBlank() }?.let {
+                dataMap.putString("complication", it)
+            }
+            dataMap.putBoolean("dimAmbient", json.optBoolean("dimAmbient", true))
+            dataMap.putBoolean("minuteResolution", json.optBoolean("minuteResolution", true))
+            dataMap.putBoolean("flatAmbient", json.optBoolean("flatAmbient", false))
+            dataMap.putString("layout", json.optString("layout", FaceLayout.FullBleed.name))
+            dataMap.putLong("updatedAt", payload.revision)
+            dataMap.putLong("revision", payload.revision)
+            dataMap.putString("photoHash", payload.photoHash)
+            dataMap.putString("secondsStyle", json.optString("secondsStyle", SecondsStyle.Ring.name))
+            dataMap.putFloat("shade", json.optDouble("shade", 0.0).toFloat())
+            dataMap.putFloat("clockY", json.optDouble("clockY", 0.36).toFloat())
+            if (includePhoto) dataMap.putAsset("photo", Asset.createFromBytes(payload.photoBytes))
+        }
+        return request
+    }
+
+    private data class WatchAck(val revision: Long, val saved: Boolean, val deleted: Boolean, val error: String)
+
+    /** Reads the ack item and returns it only when it answers [revision]. */
+    private suspend fun awaitAck(context: Context, revision: Long, timeoutMs: Long = ACK_WAIT_MS): WatchAck? {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < deadline) {
+            val ack = readAck(context)
+            if (ack != null && ack.revision == revision) return ack
+            delay(400)
+        }
+        return null
+    }
+
+    private suspend fun readAck(context: Context): WatchAck? {
+        val items = runCatching { Wearable.getDataClient(context).dataItems.await() }.getOrNull() ?: return null
+        try {
+            val item = items.firstOrNull { it.uri.path == PATH_ACK } ?: return null
+            val map = DataMapItem.fromDataItem(item).dataMap
+            return WatchAck(
+                revision = map.getLong("revision", 0L),
+                saved = map.getBoolean("saved", false),
+                deleted = map.getBoolean("deleted", false),
+                error = map.getString("error").orEmpty(),
+            )
+        } finally {
+            items.release()
+        }
     }
 
     /**

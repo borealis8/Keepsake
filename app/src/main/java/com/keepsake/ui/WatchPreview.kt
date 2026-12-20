@@ -194,6 +194,18 @@ private fun DrawScope.drawWatchFace(
         style = Stroke(width = 0.8.dp.toPx()),
     )
 
+    // The photo shade the phone chose, over the photo and under the type,
+    // exactly where the watch lays it.
+    if (face.shade > 0f && !(ambient && face.lean.flatAmbient)) {
+        clipPath(Path().apply { addOval(dial) }) {
+            drawRect(
+                color = Color.Black.copy(alpha = face.shade.coerceIn(0f, 0.85f)),
+                topLeft = dial.topLeft,
+                size = dial.size,
+            )
+        }
+    }
+
     // The seconds read the watch draws in second-resolution mode, in whichever
     // shape the face chose and in the numerals' own ink, so the preview cannot
     // promise a different dial.
@@ -232,11 +244,12 @@ private fun DrawScope.drawWatchFace(
         textAlign = android.graphics.Paint.Align.CENTER
         textSize = dialRadius * 0.50f
     }
+    val clockY = face.clockY.coerceIn(0.15f, 0.5f)
     val time = now.format(DateTimeFormatter.ofPattern("H:mm", Locale.getDefault()))
     drawContext.canvas.nativeCanvas.drawText(
         time,
         center.x,
-        center.y + dialRadius * 0.36f,
+        center.y + dialRadius * clockY,
         timePaint,
     )
 
@@ -249,7 +262,12 @@ private fun DrawScope.drawWatchFace(
         letterSpacing = 0.18f
     }
     val date = now.format(DateTimeFormatter.ofPattern("EEE d", Locale.getDefault()))
-    drawContext.canvas.nativeCanvas.drawText(date, center.x, center.y - dialRadius * 0.22f, datePaint)
+    drawContext.canvas.nativeCanvas.drawText(
+        date,
+        center.x,
+        center.y + dialRadius * (clockY - 0.58f),
+        datePaint,
+    )
 
     // Every lane in the rectangle the watch gives it, rather than one line of
     // placeholders across the bottom: seven picks used to preview as six values

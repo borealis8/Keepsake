@@ -158,6 +158,11 @@ data class LeanConfig(
     companion object {
         const val FULL_DAILY = 4.2
 
+        /**
+         * The Lean look the 1.0 release uses: black ambient dial, minute
+         * updates and no seconds ring. The full-time switches stay as chosen.
+         */
+        val Lean = LeanConfig(dimAmbient = true, minuteHands = true, sixteenColour = true, flatAmbient = true)
         val Sunrise = LeanConfig(dimAmbient = true, minuteHands = false, sixteenColour = false)
         val Quiet = LeanConfig(dimAmbient = true, minuteHands = true, sixteenColour = true)
         val Sleep = LeanConfig(dimAmbient = true, minuteHands = true, sixteenColour = true, flatAmbient = true)
@@ -203,6 +208,24 @@ data class Face(
     val lean: LeanConfig = LeanConfig(),
     val leanInstalled: Boolean = false,
     val createdAt: Long = System.currentTimeMillis(),
+    /** Marked as a favourite on the Faces row. */
+    val favorite: Boolean = false,
+    /**
+     * How dark the photo is behind the dial's data, 0..0.85. The preview and the
+     * watch both lay a black veil over the photo by this share before drawing
+     * the time and lanes, so light photos stay readable.
+     */
+    val shade: Float = 0f,
+    /**
+     * Where the clock sits, as a fraction of the dial radius below the centre.
+     * The date follows half a radius higher, as it always has.
+     */
+    val clockY: Float = 0.36f,
+    /**
+     * The Live settings a face had before Lean was installed. Lean keeps the
+     * full design here so one tap restores it without rebuilding the face.
+     */
+    val fullLean: LeanConfig? = null,
 ) {
     /** The filled lanes, in dial order. */
     val complications: List<Complication> get() = lanes.filterNotNull()
@@ -270,8 +293,9 @@ data class Face(
     }
 
     companion object {
+        /** A new face starts with the two lanes the release asks for: steps and battery. */
         val DEFAULT_LANES: List<Complication?> = List(LANES) { index ->
-            listOf(Complication.Steps, Complication.Battery, Complication.Date).getOrNull(index)
+            listOf(Complication.Steps, Complication.Battery).getOrNull(index)
         }
 
         /** No lane is pinned until the wearer pins it. */
@@ -300,6 +324,21 @@ object BatteryEstimate {
     fun hoursFromFull(face: Face): Double = 100.0 / drainPerHour(face)
 
     fun hoursAt(face: Face, level: Int): Double = level / drainPerHour(face)
+}
+
+/** The lane rows a face saved before 1.0 got by default: Steps, Battery, Date. */
+val LEGACY_DEFAULT_LANES: List<Complication?> = List(LANES) { index ->
+    listOf(Complication.Steps, Complication.Battery, Complication.Date).getOrNull(index)
+}
+
+/**
+ * Old records stored the lane rows explicitly, so an old default face carries
+ * three lanes: Steps, Battery and Date. Those rows load as the current default
+ * instead; every other arrangement is kept as the wearer saved it.
+ */
+fun migrateStoredLanes(positions: List<Complication?>): List<Complication?> {
+    val padded = (positions + List(LANES) { null }).take(LANES)
+    return if (padded == LEGACY_DEFAULT_LANES) Face.DEFAULT_LANES else padded
 }
 
 /** A photo found inside the folder the user granted access to. */

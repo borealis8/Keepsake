@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -76,6 +77,7 @@ private fun NavItem(
     Column(
         modifier = Modifier
             .width(62.dp)
+            .heightIn(min = 48.dp)
             .clickable { onClick() }
             .padding(vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -108,8 +110,9 @@ fun TabRow(
                         if (isSelected) Ink.Surface3 else Color.Transparent,
                         RoundedCornerShape(12.dp),
                     )
+                    .heightIn(min = 48.dp)
                     .clickable { onSelect(tab) }
-                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
             ) {
                 Text(
                     tab,
@@ -123,6 +126,7 @@ fun TabRow(
             Row(
                 modifier = Modifier
                     .border(1.dp, Ink.BorderWarm, RoundedCornerShape(10.dp))
+                    .heightIn(min = 48.dp)
                     .clickable { onLean() }
                     .padding(horizontal = 10.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,

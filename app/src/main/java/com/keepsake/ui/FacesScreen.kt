@@ -19,6 +19,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -105,13 +109,30 @@ fun FacesScreen(
             )
             Spacer(Modifier.height(4.dp))
             Text(
-                text = "Pixel Watch, 41 mm",
+                text = "Pixel Watch · Live and Lean",
                 style = MaterialTheme.typography.bodyLarge,
                 color = Ink.Muted,
             )
 
-            if (store.faces.isNotEmpty()) {
-                Spacer(Modifier.height(40.dp))
+            val previous = store.previousActiveId?.let { id -> store.face(id) }
+            if (previous != null && previous.id != active?.id) {
+                Spacer(Modifier.height(14.dp))
+                SecondaryButton(
+                    label = "Restore ${previous.name}",
+                    onClick = { store.restorePrevious() },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "Brings back the face you had active before this one.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Ink.Muted,
+                )
+            }
+
+            val ordered = store.faces.sortedByDescending { it.favorite }
+            if (ordered.isNotEmpty()) {
+                Spacer(Modifier.height(32.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -130,10 +151,11 @@ fun FacesScreen(
                         .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    store.faces.forEach { face ->
+                    ordered.forEach { face ->
                         FaceCard(
                             face = face,
                             onClick = { onOpenFace(face.id) },
+                            onFavorite = { store.toggleFavorite(face.id) },
                         )
                     }
                 }
@@ -198,19 +220,19 @@ private fun HeroDial(
 }
 
 @Composable
-private fun FaceCard(face: Face, onClick: () -> Unit) {
+private fun FaceCard(face: Face, onClick: () -> Unit, onFavorite: () -> Unit) {
     val photo = rememberPhoto(face.photoUri, 400)
     Column(
         modifier = Modifier
-            .width(144.dp)
+            .width(156.dp)
             .clip(RoundedCornerShape(16.dp))
             .background(Ink.Surface2)
             .border(1.dp, Ink.Border, RoundedCornerShape(16.dp))
-            .clickable { onClick() },
+            .clickable(onClickLabel = "Open ${face.name}") { onClick() },
     ) {
         Box(
             modifier = Modifier
-                .width(144.dp)
+                .width(156.dp)
                 .height(144.dp)
                 .background(Ink.Surface3),
         ) {
@@ -218,6 +240,21 @@ private fun FaceCard(face: Face, onClick: () -> Unit) {
                 // Same crop and treatment as the hero and the wrist render, so a
                 // Mono face's tile cannot look like a Full one.
                 CroppedPhoto(face = face, photo = photo, modifier = Modifier.fillMaxSize())
+            }
+            IconButton(
+                onClick = onFavorite,
+                modifier = Modifier.align(Alignment.TopEnd),
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Star,
+                    contentDescription = if (face.favorite) {
+                        "Remove ${face.name} from favourites"
+                    } else {
+                        "Mark ${face.name} as a favourite"
+                    },
+                    tint = if (face.favorite) Ink.Accent else Ink.Muted.copy(alpha = 0.55f),
+                    modifier = Modifier.size(22.dp),
+                )
             }
         }
         Column(Modifier.padding(12.dp)) {

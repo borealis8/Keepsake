@@ -2,8 +2,10 @@ package com.keepsake.data
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.ColorSpace
 import android.graphics.ImageDecoder
 import android.net.Uri
+import android.os.Build
 import android.provider.DocumentsContract
 
 /**
@@ -77,6 +79,13 @@ object Photos {
         return "Folder"
     }
 
+    /**
+     * Decodes at most a small multiple of [target] pixels on the short edge, so a
+     * 48 MP camera JPEG is never held whole in memory. ImageDecoder applies the
+     * camera's EXIF orientation itself. From Android 12 the decode is converted
+     * to sRGB, so a Display P3 photo is not drawn washed out beside the dial's
+     * sRGB text.
+     */
     fun decode(context: Context, uri: String, target: Int): Bitmap? = runCatching {
         val source = ImageDecoder.createSource(context.contentResolver, Uri.parse(uri))
         ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
@@ -85,6 +94,9 @@ object Photos {
             decoder.setTargetSampleSize(sample)
             decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
             decoder.isMutableRequired = false
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                runCatching { decoder.setTargetColorSpace(ColorSpace.get(ColorSpace.Named.SRGB)) }
+            }
         }
     }.getOrNull()
 

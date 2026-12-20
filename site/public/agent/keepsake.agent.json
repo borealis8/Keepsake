@@ -5,18 +5,18 @@
     "what": "Android phone app that designs a Wear OS watch face around one photo, then pushes the flattened frame to the watch over the Wearable Data Layer.",
     "platforms": ["Android 10+ (phone)", "Wear OS 5.x (Pixel Watch LTE, 384 px dial)"],
     "apk": {
-      "file": "keepsake-0.2.0.apk",
-      "bytes": 2286233,
-      "sha256": "36522f3a8c47d02729c3e3dbc039d1ee4648fd063a5b075b1c93b6d3fe0d1fa3"
+      "file": "keepsake-1.0.0.apk",
+      "bytes": 2361125,
+      "sha256": "44e4f22fa58578c98556ddd4861b03d192c328e34c3811c4b470ee7debd1a504"
     },
     "wearApk": {
-      "file": "keepsake-wear-0.2.0.apk",
-      "bytes": 1805742,
-      "sha256": "03b9f9e24547e9a53a0f1e1c92c9c43b9fcf631b2c9ed5e0603e3e3ad6e6018d"
+      "file": "keepsake-wear-1.0.0.apk",
+      "bytes": 1810358,
+      "sha256": "971a56bd9d7e57afe980535c880e6b2ad51731dedfebc47cc1eaca89716a0434"
     },
     "setup": [
-      "Install keepsake-wear-0.2.0.apk on the watch first, and open it once, so the data layer has a node to send to. The phone pushes to the watch app, so the watch has to be there before the phone can send.",
-      "Install keepsake-0.2.0.apk on the phone, allowing installs from the browser or the Files app.",
+      "Install keepsake-wear-1.0.0.apk on the watch first, and open it once, so the data layer has a node to send to. The phone pushes to the watch app, so the watch has to be there before the phone can send.",
+      "Install keepsake-1.0.0.apk on the phone, allowing installs from the browser or the Files app.",
       "Grant one photo folder on the phone (SAF, read-only, no storage permission).",
       "Compose a face on the phone, tap Install on watch on its detail screen, then pick Keepsake in the watch's own face gallery."
     ],

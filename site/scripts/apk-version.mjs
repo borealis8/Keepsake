@@ -12,7 +12,7 @@
  * Keep the exported version on its own `export const version = ...` line: the
  * gradle root build script reads it with a regular expression.
  */
-export const version = "0.2.0";
+export const version = "1.0.0";
 
 /** The names the site serves, in public/. */
 export const phoneFile = `keepsake-${version}.apk`;
