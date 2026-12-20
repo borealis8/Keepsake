@@ -3,7 +3,7 @@
 export const apk = {
   file: "keepsake-1.0.0.apk",
   bytes: 2_361_961,
-  sha256: "d164d3192cbbbdc246b0ac354075f832fe9bb34c43fbc7859ddbd30eb41f435a",
+  sha256: "dbc4ff2877ae487e19ec0a4b06b153c97f96f923bc49a34d65bb945cc4ee840a",
   built: "2026-12-20",
 };
 
@@ -11,7 +11,7 @@ export const apk = {
 export const wearApk = {
   file: "keepsake-wear-1.0.0.apk",
   bytes: 1_810_850,
-  sha256: "009e27ab1e48e1aee4e63296de6b71fa0fed555cfc95fac2422758549d1f715e",
+  sha256: "04dfe23c9bf9436608d3713e4694e3f4d7608c0a9c48ab3b93fdab6c3b9b8031",
   built: "2026-12-20",
 };
 

@@ -16,6 +16,9 @@ wear/build/
 *.aab
 *.keystore
 !debug.keystore
+*.jks
+*.p12
+keystore.properties
 
 # Captures and device dumps: 38 MB of PNGs that wear/tools regenerates, plus a
 # uiautomator dump and a stray copy of the same captures under keepsake/.

@@ -1,9 +1,12 @@
+import java.io.File
 import java.time.Instant
 
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
 }
+
+val releaseSigning = rootProject.findProperty("keepsakeReleaseSigning") as? Map<*, *>
 
 android {
     namespace = "com.keepsake"
@@ -19,13 +22,24 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    signingConfigs {
+        if (releaseSigning != null) {
+            create("release") {
+                storeFile = releaseSigning["storeFile"] as File
+                storePassword = releaseSigning["storePassword"] as String
+                keyAlias = releaseSigning["keyAlias"] as String
+                keyPassword = releaseSigning["keyPassword"] as String
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            // Signed with the debug key so the release APK sideloads without a
-            // keystore, and so it upgrades over a debug install of the same app.
-            signingConfig = signingConfigs.getByName("debug")
+            // Signed with the dedicated release key kept outside this repository.
+            // validateReleaseSigning fails the build if that key is not available.
+            signingConfig = signingConfigs.findByName("release")
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
     }

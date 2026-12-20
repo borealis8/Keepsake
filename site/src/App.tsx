@@ -149,6 +149,10 @@ export default function App() {
 
           <div className="download">
             <div className="download__copy">
+              <p className="hint">
+                Older debug-signed 1.0.0 installs cannot update to these APKs. Uninstall Keepsake
+                on the phone and the watch first.
+              </p>
               <div className="download__meta">
                 <span className="mono">{apk.file}</span>
                 <span className="mono">{fmt(apk.bytes)} B</span>

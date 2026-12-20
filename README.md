@@ -24,8 +24,8 @@ watch:                                             Keepsake watch face (canvas)
 
 ## Install
 
-Release APKs are minified and resource-shrunk, and signed with the local debug key
-so they sideload without a keystore.
+Release APKs are minified and resource-shrunk, and signed with a dedicated
+release key stored outside this repository.
 
 | APK | Debug | Release |
 | --- | --- | --- |
@@ -35,6 +35,27 @@ so they sideload without a keystore.
 ```bash
 ./gradlew :app:assembleRelease :wear:assembleRelease
 ```
+
+### Release signing
+
+The phone and watch release APKs use the same dedicated release key. The key is
+not in this repository. Gradle reads it from
+`~/.config/keepsake/keystore.properties`, or from the file named by the
+`KEEPSAKE_KEYSTORE_PROPERTIES` environment variable. That file names the
+keystore and holds its passwords:
+
+```properties
+storeFile=keepsake-release.jks
+storePassword=<password>
+keyAlias=keepsake-release
+keyPassword=<password>
+```
+
+A relative `storeFile` is resolved from the properties file's folder. Keep both
+files out of git and back them up. A release build fails when the properties
+file is missing, so it never falls back to the debug key. APKs signed with the
+old debug key cannot update over this key: uninstall older debug-signed phone and
+watch builds before installing the release-signed APKs.
 
 **Phone (Pixel 6a)**
 
