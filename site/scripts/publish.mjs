@@ -7,9 +7,11 @@
  * The names come from apk-version.mjs, so a version bump is one edit there.
  * Before anything is copied, each APK's own AndroidManifest.xml is read: an APK
  * built for another version is refused, so a bump without a gradle rebuild
- * cannot publish the old bytes under the new names.
+ * cannot publish the old bytes under the new names. After that check passes,
+ * older keepsake APK and .built files in public/ are deleted, so a previous
+ * version's download cannot stay live beside the new one.
  */
-import { copyFileSync, existsSync } from "node:fs";
+import { copyFileSync, existsSync, readdirSync, unlinkSync } from "node:fs";
 import { basename, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { apkVersionName } from "./apk-manifest.mjs";
@@ -56,6 +58,15 @@ if (wrong.length > 0) {
       `${version}, then run \`npm run apk:publish\` again.`,
   );
   process.exit(1);
+}
+
+const publicDir = resolve(site, "public");
+const keep = new Set(files.map(({ to }) => basename(to)));
+for (const name of readdirSync(publicDir)) {
+  if (/^keepsake.*\.(apk|built)$/.test(name) && !keep.has(name)) {
+    unlinkSync(resolve(publicDir, name));
+    console.log(`removed public/${name} (not part of ${version})`);
+  }
 }
 
 for (const { apk, from, to } of files) {

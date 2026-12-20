@@ -7,7 +7,9 @@
  *
  * `npm run build` runs the check first, so drift fails the build instead of
  * reaching the page. The APKs are gitignored, so a fresh clone has neither: the
- * check then says so and lets the build through.
+ * check then says so and lets the build through. A keepsake APK or .built file
+ * in public/ that is not one of this version's four files fails the check too,
+ * so a previous version's download cannot stay live after a bump.
  *
  * The numbers describe the two files the site serves, whose names come from
  * apk-version.mjs: keepsake-<version>.apk (phone) and keepsake-wear-<version>.apk
@@ -27,6 +29,8 @@ const site = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const check = process.argv.includes("--check");
 const dataTs = resolve(site, "src/data.ts");
 const agentJson = resolve(site, "public/agent/keepsake.agent.json");
+const publicDir = resolve(site, "public");
+const stampName = (file) => file.replace(/\.apk$/, ".built");
 
 // Both Android modules read versionName from the root build.gradle.kts, which
 // reads apk-version.mjs. A hardcoded versionName would be a second place to
@@ -46,7 +50,7 @@ for (const file of [
   }
 }
 
-const published = readdirSync(resolve(site, "public")).filter((f) => /^keepsake.*\.apk$/.test(f));
+const published = readdirSync(publicDir).filter((f) => /^keepsake.*\.apk$/.test(f));
 const missing = [phoneFile, wearFile].filter((f) => !published.includes(f));
 if (missing.length > 0) {
   if (published.length > 0) {
@@ -77,17 +81,29 @@ if (missing.length > 0) {
   process.exit(0);
 }
 
+// Both APKs this version ships are present. Any other keepsake APK or .built
+// file is left over from another version and must not be served beside them.
+const keep = new Set([phoneFile, wearFile, stampName(phoneFile), stampName(wearFile)]);
+const extras = readdirSync(publicDir).filter(
+  (f) => /^keepsake.*\.(apk|built)$/.test(f) && !keep.has(f),
+);
+if (extras.length > 0) {
+  fail(
+    `public/ holds keepsake files for another version: ${extras.join(", ")}. ` +
+      "Run `npm run apk:publish` to replace them, or delete them.",
+  );
+}
+
 function readApk(file) {
-  const bytes = readFileSync(resolve(site, "public", file));
-  const stampName = file.replace(/\.apk$/, ".built");
+  const bytes = readFileSync(resolve(publicDir, file));
   let stamp;
   try {
-    stamp = readFileSync(resolve(site, "public", stampName), "utf8").trim();
+    stamp = readFileSync(resolve(publicDir, stampName(file)), "utf8").trim();
   } catch {
-    fail(`public/${stampName} is missing. Copy it from the gradle output, which the build writes beside the APK.`);
+    fail(`public/${stampName(file)} is missing. Copy it from the gradle output, which the build writes beside the APK.`);
   }
   if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/.test(stamp)) {
-    fail(`public/${stampName} is not an ISO-8601 UTC instant: ${stamp}`);
+    fail(`public/${stampName(file)} is not an ISO-8601 UTC instant: ${stamp}`);
   }
   return {
     file,
@@ -106,7 +122,7 @@ const wear = readApk(wearFile);
 for (const a of [phone, wear]) {
   let built;
   try {
-    built = apkVersionName(resolve(site, "public", a.file));
+    built = apkVersionName(resolve(publicDir, a.file));
   } catch (err) {
     fail(`Cannot read the version inside public/${a.file}: ${err.message}`);
   }
