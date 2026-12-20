@@ -111,6 +111,15 @@ class TransferStore(
         persist()
     }
 
+    /** Marks the saved revision as drawn once the dial's own report catches up. */
+    fun markDrawn(revision: Long) {
+        val old = receipt ?: return
+        if (old.revision == revision && old.deletedAt == null && old.active != true) {
+            receipt = old.copy(active = true)
+            persist()
+        }
+    }
+
     fun recordDeleted(watchName: String, revision: Long) {
         val old = receipt
         receipt = TransferReceipt(

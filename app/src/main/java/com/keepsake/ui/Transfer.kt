@@ -6,6 +6,7 @@ import com.keepsake.data.FacePayload
 import com.keepsake.data.PendingTransfer
 import com.keepsake.data.SyncResult
 import com.keepsake.data.TransferStore
+import com.keepsake.data.WatchReport
 import com.keepsake.data.WearSync
 
 /** The result of one attempt to move a face to the watch. */
@@ -121,12 +122,13 @@ private suspend fun sendPrepared(
 }
 
 /** Plain-language result text for a confirmed transfer. */
-fun confirmedText(saved: SyncResult.Saved): String = buildString {
+fun confirmedText(saved: SyncResult.Saved, report: WatchReport? = null): String = buildString {
     append("Saved on watch · ")
     append(saved.watchName)
     if (saved.photoSent) append(" · ${saved.bytes / 1024} KB photo") else append(" · photo reused, settings only")
+    val active = if (report.confirms(saved.revision)) true else saved.active
     append(
-        when (saved.active) {
+        when (active) {
             true -> " · face active on your watch"
             false -> " · saved; the watch has not drawn it yet"
             null -> " · active state not confirmed yet"

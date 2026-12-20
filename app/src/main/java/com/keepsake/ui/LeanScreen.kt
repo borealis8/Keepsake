@@ -40,7 +40,9 @@ import androidx.compose.ui.unit.dp
 import com.keepsake.data.Face
 import com.keepsake.data.LeanConfig
 import com.keepsake.data.TransferStore
+import com.keepsake.data.WatchReport
 import com.keepsake.ui.theme.Ink
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -55,7 +57,8 @@ fun LeanScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var installed by remember(face.id) { mutableStateOf(face.leanInstalled) }
-    var status by remember(face.id) { mutableStateOf<String?>(null) }
+    val transferStatus = remember(face.id) { TransferStatusState() }
+    var report by remember(face.id) { mutableStateOf<WatchReport?>(null) }
     var sending by remember(face.id) { mutableStateOf(false) }
     var confirmInstall by remember(face.id) { mutableStateOf(false) }
     val lean = face.lean
@@ -63,23 +66,33 @@ fun LeanScreen(
     val savingPct = ((lean.savings / LeanConfig.FULL_DAILY) * 100).roundToInt()
     val daysOfGain = if (daily > 0.01) 100.0 / daily else 0.0
     val pending = transfers.pendingFor(face.id)
+    val receipt = transfers.receipt
+
+    FollowWatchReport(context, face.id, receipt, transfers) { report = it }
 
     fun send(next: Face, messageBefore: String? = null) {
         if (sending) return
         installed = next.leanInstalled
         onUpdate(next)
         sending = true
-        status = messageBefore ?: "Sending to watch…"
+        transferStatus.showMessage(messageBefore ?: "Sending to watch…")
         scope.launch {
-            status = when (val outcome = transferFace(context, transfers, next)) {
-                is TransferOutcome.Confirmed -> confirmedText(outcome.saved)
-                is TransferOutcome.Queued -> outcome.message
-                is TransferOutcome.Failed -> outcome.message
-                TransferOutcome.NoPhoto -> "Could not read that photo — reconnect the folder if it moved."
+            when (val outcome = transferFace(context, transfers, next)) {
+                is TransferOutcome.Confirmed -> {
+                    transferStatus.showConfirmed(outcome.saved)
+                    delay(1_200)
+                    report = refreshReportAfterSave(context, transfers, outcome.saved, report)
+                }
+                is TransferOutcome.Queued -> transferStatus.showMessage(outcome.message)
+                is TransferOutcome.Failed -> transferStatus.showMessage(outcome.message)
+                TransferOutcome.NoPhoto ->
+                    transferStatus.showMessage("Could not read that photo — reconnect the folder if it moved.")
             }
             sending = false
         }
     }
+
+    val statusText = transferStatus.text(report)
 
     Column(Modifier.fillMaxSize()) {
         Row(
@@ -239,21 +252,27 @@ fun LeanScreen(
                     sending = sending,
                     onRetry = {
                         sending = true
-                        status = "Retrying…"
+                        transferStatus.showMessage("Retrying…")
                         scope.launch {
-                            status = when (val outcome = retryTransfer(context, transfers, pending)) {
-                                is TransferOutcome.Confirmed -> confirmedText(outcome.saved)
-                                is TransferOutcome.Queued -> outcome.message
-                                is TransferOutcome.Failed -> outcome.message
-                                TransferOutcome.NoPhoto ->
-                                    "The queued photo could not be read; the queued edit was removed. Install again."
+                            when (val outcome = retryTransfer(context, transfers, pending)) {
+                                is TransferOutcome.Confirmed -> {
+                                    transferStatus.showConfirmed(outcome.saved)
+                                    report = refreshReportAfterSave(context, transfers, outcome.saved, report)
+                                }
+                                is TransferOutcome.Queued -> transferStatus.showMessage(outcome.message)
+                                is TransferOutcome.Failed -> transferStatus.showMessage(outcome.message)
+                                TransferOutcome.NoPhoto -> transferStatus.showMessage(
+                                    "The queued photo could not be read; the queued edit was removed. Install again.",
+                                )
                             }
                             sending = false
                         }
                     },
                     onCancel = {
                         transfers.cancel()
-                        status = "Canceled the queued edit. The watch keeps its previous face."
+                        transferStatus.showMessage(
+                            "Canceled the queued edit. The watch keeps its previous face.",
+                        )
                     },
                 )
             }
@@ -273,14 +292,14 @@ fun LeanScreen(
             }
             Spacer(Modifier.height(8.dp))
             Text(
-                text = status ?: if (installed) {
+                text = statusText ?: if (installed) {
                     "Lean mode is selected for this face. Install sends it to the watch; " +
                         "your full design is kept for one-tap restore."
                 } else {
                     "Black ambient, minute updates, no seconds ring. Your full design is kept for one-tap restore."
                 },
                 style = MaterialTheme.typography.bodySmall,
-                color = if (status == null) Ink.Muted else Ink.Battery,
+                color = if (statusText == null) Ink.Muted else Ink.Battery,
                 textAlign = TextAlign.Center,
                 modifier = Modifier.fillMaxWidth(),
             )

@@ -369,6 +369,9 @@ object WearSync {
             WatchReport.parse(ask(context, node.id, PATH_REPORT, timeoutMs))
         }
 
+    /** The last report the face published, without a message query to the watch. */
+    suspend fun latestReport(context: Context): WatchReport? = publishedReport(context)
+
     /** The last report the face published, or null if it has never published one. */
     private suspend fun publishedReport(context: Context): WatchReport? {
         val items = runCatching {

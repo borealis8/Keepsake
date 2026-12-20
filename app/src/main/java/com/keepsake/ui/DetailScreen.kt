@@ -104,7 +104,7 @@ fun DetailScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var sending by remember { mutableStateOf(false) }
-    var status by remember(face.id) { mutableStateOf<String?>(null) }
+    val transferStatus = remember(face.id) { TransferStatusState() }
     // What the dial reports it is showing. Kept beside the send button rather
     // than in a store: it describes the watch right now, not the face.
     var report by remember(face.id) { mutableStateOf<WatchReport?>(null) }
@@ -112,7 +112,6 @@ fun DetailScreen(
     var confirmInstall by remember { mutableStateOf(false) }
     var confirmDeleteWatch by remember { mutableStateOf(false) }
     var exportStatus by remember(face.id) { mutableStateOf<String?>(null) }
-    var statusOk by remember(face.id) { mutableStateOf(false) }
     var watchName by remember(face.id) { mutableStateOf<String?>(null) }
     val pending = transfers.pendingFor(face.id)
     val receipt = transfers.receipt
@@ -121,31 +120,32 @@ fun DetailScreen(
         watchName = WearSync.selectedWatchName(context)
     }
 
+    FollowWatchReport(context, face.id, receipt, transfers) { report = it }
+
     fun install() {
         if (sending) return
         onSetActive()
         sending = true
-        statusOk = false
-        status = "Sending to watch…"
+        transferStatus.showMessage("Sending to watch…")
         scope.launch {
-            val outcome = transferFace(context, transfers, face)
-            status = when (outcome) {
+            when (val outcome = transferFace(context, transfers, face)) {
                 is TransferOutcome.Confirmed -> {
-                    statusOk = true
+                    transferStatus.showConfirmed(outcome.saved)
                     // Saved is the watch's ack; whether the dial is drawing it is
                     // checked from its own report, separately.
                     delay(1_200)
-                    report = WearSync.report(context) ?: report
-                    confirmedText(outcome.saved)
+                    report = refreshReportAfterSave(context, transfers, outcome.saved, report)
                 }
-                is TransferOutcome.Queued -> outcome.message
-                is TransferOutcome.Failed -> outcome.message
+                is TransferOutcome.Queued -> transferStatus.showMessage(outcome.message)
+                is TransferOutcome.Failed -> transferStatus.showMessage(outcome.message)
                 TransferOutcome.NoPhoto ->
-                    "Could not read that photo — reconnect the folder if it moved."
+                    transferStatus.showMessage("Could not read that photo — reconnect the folder if it moved.")
             }
             sending = false
         }
     }
+
+    val statusText = transferStatus.text(report)
 
     Column(Modifier.fillMaxSize()) {
         Row(
@@ -284,11 +284,24 @@ fun DetailScreen(
                         if (!checking) {
                             checking = true
                             scope.launch {
-                                report = WearSync.report(context) ?: report
-                                checking = false
-                                if (report == null) {
-                                    status = "The watch did not answer — open Keepsake on it once"
+                                val latest = WearSync.report(context)
+                                if (latest != null) {
+                                    report = latest
+                                    val latestReceipt = transfers.receipt
+                                    if (
+                                        latestReceipt != null &&
+                                        latestReceipt.faceId == face.id &&
+                                        latestReceipt.deletedAt == null &&
+                                        latest.confirms(latestReceipt.revision)
+                                    ) {
+                                        transfers.markDrawn(latestReceipt.revision)
+                                    }
+                                } else if (report == null) {
+                                    transferStatus.showMessage(
+                                        "The watch did not answer — open Keepsake on it once",
+                                    )
                                 }
+                                checking = false
                             }
                         }
                     },
@@ -322,37 +335,36 @@ fun DetailScreen(
                     sending = sending,
                     onRetry = {
                         sending = true
-                        statusOk = false
-                        status = "Retrying queued edit…"
+                        transferStatus.showMessage("Retrying queued edit…")
                         scope.launch {
-                            val outcome = retryTransfer(context, transfers, pending)
-                            status = when (outcome) {
+                            when (val outcome = retryTransfer(context, transfers, pending)) {
                                 is TransferOutcome.Confirmed -> {
-                                    statusOk = true
-                                    report = WearSync.report(context) ?: report
-                                    confirmedText(outcome.saved)
+                                    transferStatus.showConfirmed(outcome.saved)
+                                    report = refreshReportAfterSave(context, transfers, outcome.saved, report)
                                 }
-                                is TransferOutcome.Queued -> outcome.message
-                                is TransferOutcome.Failed -> outcome.message
-                                TransferOutcome.NoPhoto ->
-                                    "The queued photo could not be read; the queued edit was removed. Install again."
+                                is TransferOutcome.Queued -> transferStatus.showMessage(outcome.message)
+                                is TransferOutcome.Failed -> transferStatus.showMessage(outcome.message)
+                                TransferOutcome.NoPhoto -> transferStatus.showMessage(
+                                    "The queued photo could not be read; the queued edit was removed. Install again.",
+                                )
                             }
                             sending = false
                         }
                     },
                     onCancel = {
                         transfers.cancel()
-                        statusOk = false
-                        status = "Canceled the queued edit. The watch keeps its previous face."
+                        transferStatus.showMessage(
+                            "Canceled the queued edit. The watch keeps its previous face.",
+                        )
                     },
                 )
             }
-            if (status != null) {
+            if (statusText != null) {
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    text = status ?: "",
+                    text = statusText,
                     style = MaterialTheme.typography.bodySmall,
-                    color = if (statusOk) Ink.Battery else Ink.Muted,
+                    color = if (transferStatus.ok) Ink.Battery else Ink.Muted,
                     textAlign = TextAlign.Center,
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -491,12 +503,11 @@ fun DetailScreen(
                 TextButton(onClick = {
                     confirmDeleteWatch = false
                     scope.launch {
-                        statusOk = false
-                        status = "Deleting the watch copy…"
-                        status = when (val result = WearSync.deleteWatchCopy(context, nextRevision(transfers))) {
+                        transferStatus.showMessage("Deleting the watch copy…")
+                        val result = WearSync.deleteWatchCopy(context, nextRevision(transfers))
+                        val message = when (result) {
                             is DeleteResult.Deleted -> {
                                 transfers.recordDeleted(result.watchName, result.revision)
-                                statusOk = true
                                 "Watch copy deleted · ${result.watchName} confirmed it"
                             }
                             is DeleteResult.NoConfirmation ->
@@ -504,6 +515,7 @@ fun DetailScreen(
                             DeleteResult.NoWatch -> "No watch connected — nothing was deleted"
                             is DeleteResult.Failed -> "Not deleted — ${result.message}"
                         }
+                        transferStatus.showMessage(message, ok = result is DeleteResult.Deleted)
                     }
                 }) { Text("Delete watch copy", color = Ink.Primary) }
             },
