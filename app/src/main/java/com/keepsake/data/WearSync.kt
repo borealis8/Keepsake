@@ -379,10 +379,6 @@ object WearSync {
         }.getOrNull() ?: return null
         try {
             val item = items.firstOrNull { it.uri.path == PATH_REPORT }
-            Log.i(
-                TAG,
-                "Data layer: ${items.count} items, report ${if (item == null) "absent" else "present"}",
-            )
             // A data item's bytes are the serialised DataMap, not the string that
             // went into it; reading them raw gets a protobuf, not the report.
             val body = item?.let {

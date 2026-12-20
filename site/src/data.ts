@@ -2,8 +2,8 @@
 
 export const apk = {
   file: "keepsake-1.0.0.apk",
-  bytes: 2_365_269,
-  sha256: "9348dab73ac28b8c6db8dce407eff29ccf94517be7624a5f742c0102e16c0e9a",
+  bytes: 2_365_353,
+  sha256: "ffe8675c38d077acbd7682da71bd7a16537be275fe37079c5954154dad17647a",
   built: "2026-12-20",
 };
 

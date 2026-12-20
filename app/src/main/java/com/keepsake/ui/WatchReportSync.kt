@@ -15,10 +15,27 @@ import kotlinx.coroutines.delay
 /** True when this report was built from [revision] or a newer one. */
 fun WatchReport?.confirms(revision: Long): Boolean = this != null && configAt >= revision
 
+/** Delays between report checks; the last one ends the automatic follow. */
+private val REPORT_POLL_DELAYS_MS = longArrayOf(
+    2_000L,
+    2_000L,
+    4_000L,
+    8_000L,
+    15_000L,
+    30_000L,
+    30_000L,
+    30_000L,
+)
+
+/** The wait after check [attempt], or null when automatic following should stop. */
+internal fun reportPollDelayMs(attempt: Int): Long? = REPORT_POLL_DELAYS_MS.getOrNull(attempt)
+
 /**
  * Follows the dial's published report while a saved face has not been drawn yet.
- * The report arrives as a data item after the face next draws. Polling stops when
- * the saved revision is confirmed, the receipt changes, or the screen leaves.
+ * The report arrives as a data item after the face next draws. Checks start fast,
+ * back off, and stop after about two minutes; the Check action can ask again.
+ * Polling also stops when the saved revision is confirmed, the receipt changes,
+ * or the screen leaves.
  */
 @Composable
 fun FollowWatchReport(
@@ -33,6 +50,7 @@ fun FollowWatchReport(
         val tracking = receipt?.takeIf {
             it.faceId == faceId && it.deletedAt == null && it.active != true
         } ?: return@LaunchedEffect
+        var attempt = 0
         while (true) {
             val latest = WearSync.latestReport(context)
             if (latest != null) {
@@ -42,7 +60,9 @@ fun FollowWatchReport(
                     break
                 }
             }
-            delay(2_000)
+            val waitMs = reportPollDelayMs(attempt) ?: break
+            attempt++
+            delay(waitMs)
         }
     }
 }
