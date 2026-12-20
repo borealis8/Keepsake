@@ -8,7 +8,7 @@ Two apps in one repository:
 - **`:app`** — the phone designer (Kotlin + Jetpack Compose, Pixel 6a and up).
   Reads a folder you pick, builds a dial from any photo, previews it on a round
   Pixel Watch mock, and models the battery cost of leaner copies.
-- **`:wear`** — the watch face itself (Wear OS 5.1 and below). It draws your
+- **`:wear`** — the watch face itself (Wear OS 5 and below). It draws your
   photo with the time and **up to seven real complication lanes** the wearer fills from
   the watch's own complication picker, drawn without the stock box or border so
   they sit on the photo rather than on a plate inside it. It renders offline
@@ -157,10 +157,13 @@ the version inside each APK and removes older keepsake files from `public/`.
 ## Version 1.0
 
 - Reliable transfer: every push carries a revision and photo digest. The watch
-  stages and validates the photo, keeps one previous copy, ignores an older
-  revision, and confirms a save or delete with an ack. The phone shows "Saved on
-  watch" only after the ack, checks whether the face is active separately, and
-  queues the latest edit per watch with manual Retry and Cancel.
+  stages and validates the photo, keeps one previous copy for rollback, ignores
+  an older revision (save or delete), and confirms a save or delete with an ack.
+  The phone shows "Saved on watch" only after the ack, checks whether the face is
+  active separately, and keeps one pending edit with manual Retry and Cancel. A
+  confirmed save clears the pending edit it answers; a confirmed delete clears
+  any pending edit. Older phone or watch builds have no ack path, so upgrade
+  both APKs together.
 - Framing: zoom, pan, background shade and clock height, with buttons as well as
   dragging for TalkBack users.
 - Saved faces: favourites, one-tap restore of the previous face, a draft
@@ -182,8 +185,8 @@ the version inside each APK and removes older keepsake files from `public/`.
 
 ## Comparing the pushed frame with the preview
 
-The debug build carries an exporter that renders the frame `WearSync.push` would
-send, with no watch in the loop:
+The debug build carries an exporter that renders the frame a push would send,
+with no watch in the loop:
 
 ```bash
 ./gradlew :app:assembleDebug

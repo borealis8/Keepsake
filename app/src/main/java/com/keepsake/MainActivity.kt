@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.dp
 import com.keepsake.data.FaceStore
 import com.keepsake.data.PhotoRef
 import com.keepsake.data.Photos
+import com.keepsake.data.TransferStore
 import com.keepsake.ui.ComposeScreen
 import com.keepsake.ui.DetailScreen
 import com.keepsake.ui.FacesScreen
@@ -60,6 +61,7 @@ sealed interface Route {
 @Composable
 fun KeepsakeApp(store: FaceStore) {
     val context = LocalContext.current
+    val transfers = remember { TransferStore(context) }
     var route by remember { mutableStateOf<Route>(Route.Faces) }
 
     val folderPicker = rememberLauncherForActivityResult(
@@ -133,6 +135,7 @@ fun KeepsakeApp(store: FaceStore) {
                         } else {
                             DetailScreen(
                                 face = face,
+                                transfers = transfers,
                                 onBack = { route = Route.Faces },
                                 onLean = { route = Route.Lean(face.id) },
                                 onUpdate = { store.upsert(it) },
@@ -155,6 +158,7 @@ fun KeepsakeApp(store: FaceStore) {
                         } else {
                             LeanScreen(
                                 face = face,
+                                transfers = transfers,
                                 onBack = { route = Route.Detail(face.id) },
                                 onUpdate = {
                                     store.upsert(it)

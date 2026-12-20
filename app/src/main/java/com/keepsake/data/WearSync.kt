@@ -31,7 +31,6 @@ sealed interface SyncResult {
      * is saved but not yet drawing, and null when no report came back.
      */
     data class Saved(
-        val watchId: String,
         val watchName: String,
         val revision: Long,
         val bytes: Int,
@@ -41,7 +40,6 @@ sealed interface SyncResult {
 
     /** The item reached the data layer but the watch did not confirm in time. */
     data class NoConfirmation(
-        val watchId: String,
         val watchName: String,
         val revision: Long,
         val bytes: Int,
@@ -51,7 +49,12 @@ sealed interface SyncResult {
     data object NoWatch : SyncResult
     data object NoPhoto : SyncResult
 
-    data class Failed(val message: String, val companionMissing: Boolean = false) : SyncResult
+    /** [stale] is true when the watch rejected the revision as older than its stored one. */
+    data class Failed(
+        val message: String,
+        val companionMissing: Boolean = false,
+        val stale: Boolean = false,
+    ) : SyncResult
 }
 
 /** What happened when the wearer asked to delete the watch's copy of the photo. */
@@ -63,9 +66,9 @@ sealed interface DeleteResult {
 }
 
 /**
- * The frame [WearSync.push] would send: the flattened bitmap that was encoded
- * and the encoded asset itself. [bytes] is plain data and stays valid after
- * [recycle]; the bitmap does not.
+ * The frame a push would send: the flattened bitmap that was encoded and the
+ * encoded asset itself. [bytes] is plain data and stays valid after [recycle];
+ * the bitmap does not.
  */
 class OutgoingFrame(val bitmap: Bitmap, val bytes: ByteArray) {
     fun recycle() {
@@ -90,16 +93,16 @@ class FacePayload(
         .put("photoB64", Base64.getEncoder().encodeToString(photoBytes))
 
     companion object {
-        fun fromJson(json: JSONObject): FacePayload {
+        /** Returns null when the stored payload is incomplete or its photo is corrupt. */
+        fun fromJson(json: JSONObject): FacePayload? {
             val settings = JSONObject(json.toString())
             val photo = json.optString("photoB64")
             settings.remove("photoB64")
-            return FacePayload(
-                revision = json.optLong("revision", json.optLong("updatedAt", System.currentTimeMillis())),
-                photoHash = json.optString("photoHash"),
-                photoBytes = runCatching { Base64.getDecoder().decode(photo) }.getOrDefault(ByteArray(0)),
-                settings = settings,
-            )
+            val revision = json.optLong("revision", json.optLong("updatedAt", 0L))
+            val hash = json.optString("photoHash")
+            val bytes = runCatching { Base64.getDecoder().decode(photo) }.getOrNull()
+            if (revision <= 0L || hash.isBlank() || bytes == null || bytes.isEmpty()) return null
+            return FacePayload(revision, hash, bytes, settings)
         }
     }
 }
@@ -232,25 +235,34 @@ object WearSync {
 
         val ack = awaitAck(context, payload.revision)
             ?: return@withContext SyncResult.NoConfirmation(
-                node.id, watchName, payload.revision, payload.photoBytes.size, sendPhoto,
+                watchName, payload.revision, payload.photoBytes.size, sendPhoto,
             )
         if (!ack.saved) {
             return@withContext SyncResult.Failed(
                 "The watch did not save it" + if (ack.error.isNotBlank()) " — ${ack.error}" else "",
+                stale = ack.error == "stale revision",
             )
         }
         // Saved is confirmed by the ack; whether the dial is drawing it is a
         // separate question, answered by the face's own report.
-        delay(600)
-        val current = report(context, 2_500)
-        val active = current?.let { it.configAt >= payload.revision }
-        SyncResult.Saved(node.id, watchName, payload.revision, payload.photoBytes.size, sendPhoto, active)
+        val active = awaitActive(context, payload.revision)
+        SyncResult.Saved(watchName, payload.revision, payload.photoBytes.size, sendPhoto, active)
     }
 
-    /** One-call push: builds the payload at [revision] and sends it. */
-    suspend fun push(context: Context, face: Face, revision: Long = nextRevision()): SyncResult {
-        val payload = prepare(context, face, revision) ?: return SyncResult.NoPhoto
-        return send(context, payload)
+    /**
+     * Waits for the dial's own report to reach [revision]. Returns true when it
+     * has, false when a report exists but is older, and null when no report came.
+     */
+    private suspend fun awaitActive(context: Context, revision: Long, timeoutMs: Long = 3_000L): Boolean? {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        var seen: WatchReport? = null
+        while (true) {
+            publishedReport(context)?.let { seen = it }
+            if ((seen?.configAt ?: Long.MIN_VALUE) >= revision) return true
+            if (System.currentTimeMillis() >= deadline) break
+            delay(300)
+        }
+        return if (seen == null) null else false
     }
 
     /** Asks the watch to delete its current and previous photo copies. */
@@ -427,7 +439,7 @@ object WearSync {
 
     /**
      * The exact frame a push would send, without contacting the watch: the same
-     * decode, crop, matrix, pixel size and encoder [push] uses. The debug build
+     * decode, crop, matrix, pixel size and encoder a push uses. The debug build
      * exports it, so the photo on the wrist can be diffed against the preview
      * with no watch in the loop.
      */

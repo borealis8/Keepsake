@@ -22,8 +22,9 @@ import java.util.concurrent.TimeUnit
  *
  * Reliable transfers live here: the photo is staged in temporary storage and
  * decoded before it replaces the dial, the previous photo is kept for rollback,
- * an older revision is ignored, a duplicate delivery is answered without a
- * rewrite, and every save or delete is confirmed back to the phone with an ack.
+ * an older revision is ignored (save or delete), a duplicate delivery is
+ * answered without a rewrite, and every save or delete is confirmed back to
+ * the phone with an ack.
  */
 class KeepsakeDataListener : WearableListenerService() {
 
@@ -81,7 +82,7 @@ class KeepsakeDataListener : WearableListenerService() {
 
             // A queued event can land after onDestroy shuts the executor down.
             if (io.isShutdown) return@forEach
-            runCatching { io.execute { runCatching { handleFace(config, asset) } } }
+            runCatching { io.execute { handleFace(config, asset) } }
         }
     }
 
@@ -100,8 +101,9 @@ class KeepsakeDataListener : WearableListenerService() {
             return
         }
 
+        val photo = FaceCache.photoFile(context)
         // The same revision arriving twice: answer as saved, change nothing.
-        if (configExists && revision == storedRevision &&
+        if (configExists && revision == storedRevision && photo.length() > 0L &&
             (asset == null || previous.photoHash == config.photoHash)
         ) {
             Log.i(TAG, "Duplicate revision $revision; ack only")
@@ -109,61 +111,81 @@ class KeepsakeDataListener : WearableListenerService() {
             return
         }
 
-        if (asset != null) {
-            val staging = FaceCache.stagingPhotoFile(context)
-            runCatching {
-                staging.delete()
-                copyAsset(asset, staging)
-                // Decode the whole staged image before it can replace the dial:
-                // a truncated or corrupt transfer leaves the working face alone.
-                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                BitmapFactory.decodeFile(staging.absolutePath, bounds)
-                val decoded = if (bounds.outWidth > 0 && bounds.outHeight > 0) {
-                    BitmapFactory.decodeFile(staging.absolutePath)
-                } else {
-                    null
+        var replacedPhoto = false
+        try {
+            if (asset != null) {
+                val staging = FaceCache.stagingPhotoFile(context)
+                try {
+                    staging.delete()
+                    copyAsset(asset, staging)
+                    // Decode the whole staged image before it can replace the dial:
+                    // a truncated or corrupt transfer leaves the working face alone.
+                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    BitmapFactory.decodeFile(staging.absolutePath, bounds)
+                    val decoded = if (bounds.outWidth > 0 && bounds.outHeight > 0) {
+                        BitmapFactory.decodeFile(staging.absolutePath)
+                    } else {
+                        null
+                    }
+                    if (decoded == null) error("bad image")
+                    decoded.recycle()
+                } catch (error: Throwable) {
+                    staging.delete()
+                    Log.w(TAG, "Incoming photo rejected: ${error.message}")
+                    publishAck(revision, saved = false, deleted = false, error = "image could not be decoded")
+                    return
                 }
-                if (decoded == null) error("bad image")
-                decoded.recycle()
-            }.onFailure { error ->
-                staging.delete()
-                Log.w(TAG, "Incoming photo rejected: ${error.message}")
-                publishAck(revision, saved = false, deleted = false, error = "image could not be decoded")
-                return
+                if (photo.exists()) {
+                    photo.copyTo(FaceCache.previousPhotoFile(context), overwrite = true)
+                }
+                if (!staging.renameTo(photo)) {
+                    staging.copyTo(photo, overwrite = true)
+                    staging.delete()
+                }
+                replacedPhoto = true
             }
-            val current = FaceCache.photoFile(context)
-            if (current.exists()) {
-                runCatching { current.copyTo(FaceCache.previousPhotoFile(context), overwrite = true) }
-            }
-            val staged = staging
-            if (!staged.renameTo(current)) {
-                staged.copyTo(current, overwrite = true)
-                staged.delete()
-            }
-        }
 
-        val lanesChanged = previous.complications != config.complications
-        val pinsChanged = previous.pins != config.pins
-        FaceCache.writeConfig(context, config)
-        // No restart, ever: ending this process is what dropped the wallpaper and
-        // left the dial frozen on its last frame until the screen was cycled. The
-        // running face re-reads the config on the next frame and sets its own draw
-        // rate.
-        FaceRefresh.notifyChanged()
-        Log.i(
-            TAG,
-            "Face updated: rev=$revision ${config.name}, " +
-                "${FaceCache.photoFile(context).length()} bytes, " +
-                "photo ${if (asset != null) "staged and validated" else "unchanged"}, " +
-                "lanes ${if (lanesChanged) "changed" else "same"}, " +
-                "pins ${if (pinsChanged) "changed" else "same"}, " +
-                "ticks=${if (config.minuteResolution) "minute" else "second"}",
-        )
-        publishAck(revision, saved = true, deleted = false, error = "")
+            val lanesChanged = previous.complications != config.complications
+            val pinsChanged = previous.pins != config.pins
+            FaceCache.writeConfig(context, config)
+            // No restart, ever: ending this process is what dropped the wallpaper and
+            // left the dial frozen on its last frame until the screen was cycled. The
+            // running face re-reads the config on the next frame and sets its own draw
+            // rate.
+            FaceRefresh.notifyChanged()
+            Log.i(
+                TAG,
+                "Face updated: rev=$revision ${config.name}, " +
+                    "${photo.length()} bytes, " +
+                    "photo ${if (asset != null) "staged and validated" else "unchanged"}, " +
+                    "lanes ${if (lanesChanged) "changed" else "same"}, " +
+                    "pins ${if (pinsChanged) "changed" else "same"}, " +
+                    "ticks=${if (config.minuteResolution) "minute" else "second"}",
+            )
+            publishAck(revision, saved = true, deleted = false, error = "")
+        } catch (error: Throwable) {
+            // Put the old photo back so the file and face.json cannot disagree.
+            if (replacedPhoto) {
+                runCatching {
+                    val old = FaceCache.previousPhotoFile(context)
+                    if (old.exists()) old.copyTo(photo, overwrite = true) else photo.delete()
+                }
+            }
+            Log.w(TAG, "Face save failed: ${error.message}")
+            publishAck(revision, saved = false, deleted = false, error = error.message ?: "save failed")
+        }
     }
 
     private fun handleDelete(revision: Long) {
         val context = applicationContext
+        val previous = FaceCache.readConfig(context)
+        val storedRevision = if (previous.revision > 0L) previous.revision else previous.updatedAt
+        // A delayed delete must not erase a newer save or lower the stored revision.
+        if (FaceCache.configFile(context).exists() && revision < storedRevision) {
+            Log.i(TAG, "Ignored stale delete revision $revision (stored $storedRevision)")
+            publishAck(revision, saved = false, deleted = false, error = "stale revision")
+            return
+        }
         runCatching {
             FaceCache.photoFile(context).delete()
             FaceCache.previousPhotoFile(context).delete()

@@ -131,8 +131,8 @@ fun SettingsScreen(
                     "Saved faces: favourite, restore the previous face, and a draft suggestion after 8 new photos. " +
                         "New faces start with Steps and Battery; faces saved before 1.0 with the old default " +
                         "lanes load with Steps and Battery only.",
-                    "Reliable transfer: the edit queues while the watch is away, retries when it returns, " +
-                        "and shows Saved on watch only after the watch confirms.",
+                    "Reliable transfer: the edit queues while the watch is away or does not confirm, " +
+                        "can be retried with Retry, and shows Saved on watch only after the watch confirms.",
                     "Privacy: the watch copy can be deleted from the phone, and the watch confirms it.",
                     "Lean keeps a black ambient screen, minute updates and no seconds ring; the full face " +
                         "stays one tap away.",
@@ -153,7 +153,7 @@ fun SettingsScreen(
             Text("This build", style = MaterialTheme.typography.titleMedium, color = Ink.Text)
             Spacer(Modifier.height(6.dp))
             Text(
-                "Designer for Pixel Watch (Wear OS 5.1 and below). Install pushes the flattened photo and settings " +
+                "Designer for Pixel Watch (Wear OS 5 and below). Install pushes the flattened photo and settings " +
                     "to the Keepsake watch face on a paired watch; the watch APK is built from the wear module.",
                 style = MaterialTheme.typography.bodySmall,
                 color = Ink.Muted,

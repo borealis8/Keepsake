@@ -30,7 +30,7 @@ import java.io.FileOutputStream
 import java.security.MessageDigest
 
 /**
- * Debug-only: renders the exact frame [WearSync.push] would send and writes it
+ * Debug-only: renders the exact frame a push would send and writes it
  * out, so the photo the wrist draws can be diffed against the phone's preview
  * without a watch in the loop. Lives in src/debug, so the release APK has no
  * copy of it.

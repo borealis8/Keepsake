@@ -87,6 +87,7 @@ import java.util.Locale
 @Composable
 fun DetailScreen(
     face: Face,
+    transfers: TransferStore,
     onBack: () -> Unit,
     onLean: () -> Unit,
     onUpdate: (Face) -> Unit,
@@ -108,14 +109,13 @@ fun DetailScreen(
     // than in a store: it describes the watch right now, not the face.
     var report by remember(face.id) { mutableStateOf<WatchReport?>(null) }
     var checking by remember(face.id) { mutableStateOf(false) }
-    val transfers = remember { TransferStore(context) }
     var confirmInstall by remember { mutableStateOf(false) }
     var confirmDeleteWatch by remember { mutableStateOf(false) }
     var exportStatus by remember(face.id) { mutableStateOf<String?>(null) }
     var statusOk by remember(face.id) { mutableStateOf(false) }
     var watchName by remember(face.id) { mutableStateOf<String?>(null) }
     val pending = transfers.pendingFor(face.id)
-    val receipt = transfers.receiptFor(face.id) ?: transfers.latestReceipt()
+    val receipt = transfers.receipt
 
     LaunchedEffect(face.id) {
         watchName = WearSync.selectedWatchName(context)
@@ -139,6 +139,7 @@ fun DetailScreen(
                     confirmedText(outcome.saved)
                 }
                 is TransferOutcome.Queued -> outcome.message
+                is TransferOutcome.Failed -> outcome.message
                 TransferOutcome.NoPhoto ->
                     "Could not read that photo — reconnect the folder if it moved."
             }
@@ -239,7 +240,7 @@ fun DetailScreen(
                 }
                 Badge(
                     text = if (face.leanInstalled) {
-                        "Lean installed"
+                        "Lean mode"
                     } else {
                         "${face.complications.size} lanes · ${face.layout.label}"
                     },
@@ -316,57 +317,35 @@ fun DetailScreen(
             }
             if (pending != null) {
                 Spacer(Modifier.height(8.dp))
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(Ink.Surface2, RoundedCornerShape(12.dp))
-                        .padding(horizontal = 12.dp, vertical = 4.dp),
-                ) {
-                    Text(
-                        text = "Queued for ${pending.watchName}: “${pending.faceName}” — sends when the watch is reachable.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Ink.Text,
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End,
-                    ) {
-                        GhostButton(
-                            label = "Retry",
-                            onClick = {
-                                if (!sending) {
-                                    sending = true
-                                    statusOk = false
-                                    status = "Retrying queued edit…"
-                                    scope.launch {
-                                        val outcome = retryTransfer(context, transfers, pending)
-                                        status = when (outcome) {
-                                            is TransferOutcome.Confirmed -> {
-                                                statusOk = true
-                                                report = WearSync.report(context) ?: report
-                                                confirmedText(outcome.saved)
-                                            }
-                                            is TransferOutcome.Queued -> outcome.message
-                                            TransferOutcome.NoPhoto ->
-                                                "The queued photo could not be read. Cancel the edit and install again."
-                                        }
-                                        sending = false
-                                    }
+                PendingTransferCard(
+                    pending = pending,
+                    sending = sending,
+                    onRetry = {
+                        sending = true
+                        statusOk = false
+                        status = "Retrying queued edit…"
+                        scope.launch {
+                            val outcome = retryTransfer(context, transfers, pending)
+                            status = when (outcome) {
+                                is TransferOutcome.Confirmed -> {
+                                    statusOk = true
+                                    report = WearSync.report(context) ?: report
+                                    confirmedText(outcome.saved)
                                 }
-                            },
-                            color = Ink.Primary,
-                        )
-                        GhostButton(
-                            label = "Cancel",
-                            onClick = {
-                                transfers.cancel(pending.watchId)
-                                statusOk = false
-                                status = "Canceled the queued edit. The watch keeps its previous face."
-                            },
-                            color = Ink.Muted,
-                        )
-                    }
-                }
+                                is TransferOutcome.Queued -> outcome.message
+                                is TransferOutcome.Failed -> outcome.message
+                                TransferOutcome.NoPhoto ->
+                                    "The queued photo could not be read; the queued edit was removed. Install again."
+                            }
+                            sending = false
+                        }
+                    },
+                    onCancel = {
+                        transfers.cancel()
+                        statusOk = false
+                        status = "Canceled the queued edit. The watch keeps its previous face."
+                    },
+                )
             }
             if (status != null) {
                 Spacer(Modifier.height(8.dp))
@@ -504,7 +483,7 @@ fun DetailScreen(
             text = {
                 Text(
                     "Removes the photo Keepsake keeps on ${watchName ?: "your watch"}, including the " +
-                        "previous copy saved for undo. Your original photo and saved faces on this phone " +
+                        "previous copy kept on the watch. Your original photo and saved faces on this phone " +
                         "are not touched. The watch confirms the delete.",
                 )
             },
@@ -514,13 +493,9 @@ fun DetailScreen(
                     scope.launch {
                         statusOk = false
                         status = "Deleting the watch copy…"
-                        status = when (val result = WearSync.deleteWatchCopy(context)) {
+                        status = when (val result = WearSync.deleteWatchCopy(context, nextRevision(transfers))) {
                             is DeleteResult.Deleted -> {
-                                transfers.recordDeleted(
-                                    transfers.latestReceipt()?.watchId ?: "watch",
-                                    result.watchName,
-                                    result.revision,
-                                )
+                                transfers.recordDeleted(result.watchName, result.revision)
                                 statusOk = true
                                 "Watch copy deleted · ${result.watchName} confirmed it"
                             }
@@ -945,8 +920,8 @@ private fun DesignTab(
             Text(
                 "For a compatible system photo watch face where one is available. The label is " +
                     "manual export on purpose: this writes only the 384 × 384 JPEG background, " +
-                    "with no clock and no lanes. It is not the Keepsake watch face. The JPEG has " +
-                    "no location metadata, and your original stays in its folder.",
+                    "with no clock and no lanes. It is not the Keepsake watch face. EXIF and other " +
+                    "metadata segments are stripped from the JPEG, and your original stays in its folder.",
                 style = MaterialTheme.typography.bodySmall,
                 color = Ink.Muted,
             )
@@ -1027,7 +1002,7 @@ private fun WatchTab(
             }
             Spacer(Modifier.height(6.dp))
             Text(
-                "Edits queue while the watch is away and retry when it is reachable. Wear OS can route a " +
+                "Edits queue while the watch is away; tap Retry when it is reachable. Wear OS can route a " +
                     "Data Layer transfer through Google Cloud when Bluetooth is unavailable; transfers are encrypted.",
                 style = MaterialTheme.typography.labelSmall,
                 color = Ink.Muted,
