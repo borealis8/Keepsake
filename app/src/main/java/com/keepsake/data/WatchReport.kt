@@ -87,32 +87,32 @@ data class LaneReport(
             // a wrong value under the right label.
             state == "other-app" ->
                 "The watch leaves this lane blank rather than draw ${appName.ifBlank { "another app" }} " +
-                    "twice — another lane already names it. Tap this lane on the watch and pick " +
-                    "$label to fill it."
+                    "twice — another lane already names it. Open this lane in the watch's editor " +
+                    "and choose $label to fill it."
             // A value with no source: the slot is filled, but by an app the system
             // will not name. It cannot be checked against the lane's name, and it
             // is exactly what a stale binding looks like, so it is not called live.
             state == "unknown-app" ->
                 "The watch draws a value here, but no app claims it — the system is filling " +
-                    "the slot as a default. A wrist pick binds it to $label, and this line can " +
-                    "then name what answers it."
+                    "the slot as a default. A pick in the watch's editor binds it to $label, and " +
+                    "this line can then name what answers it."
             // No "apply the face again" here: measured on a Pixel Watch, picking
             // the face does not replace a binding a position already has. Unpinning
             // is what gives the wrist the choice back.
             !matchesRoute && pinned ->
                 "Pinned to $label, but ${appName.ifBlank { "another app" }} is answering " +
-                    "the slot. Unpin the lane, pick $label on the watch, then pin it again."
+                    "the slot. Unpin the lane, choose $label in the watch's editor, then pin it again."
             !matchesRoute ->
                 "Shows ${appName.ifBlank { "another app" }} in place of $label. That is fine " +
-                    "if you picked it on the wrist; otherwise tap the lane on the watch to choose " +
-                    "$label."
+                    "if you picked it on the wrist; otherwise open the lane in the watch's editor " +
+                    "to choose $label."
             // No "apply the face again" and no blame on the pin: after an update
             // every slot answers nothing for a few seconds, and that looks exactly
             // like this. Say what it would be if it persists.
             pinned && source.isBlank() ->
                 "Nothing is answering this slot yet. Straight after an update the face takes a " +
                     "few seconds to pick its sources up, so check again. If it stays empty, unpin " +
-                    "the lane and pick a source on the watch."
+                    "the lane and choose a source in the watch's editor."
             else -> when (state) {
                 // Measured on a Pixel Watch: this state also comes from Keepsake
                 // itself missing its complication-data grant, so blaming only the
@@ -121,11 +121,11 @@ data class LaneReport(
                 // the wrist is the second thing to try, not the first.
                 "needs-permission" ->
                     "The watch reports a denied grant for this lane — the lane's app, or Keepsake " +
-                        "itself. If both are already allowed, nothing is bound to the slot: pick a " +
-                        "source on the wrist (unpin the lane first if you pinned it)."
-                "needs-source" -> "No source picked on the wrist yet — tap this lane and choose one."
+                        "itself. If both are already allowed, nothing is bound to the slot: edit the " +
+                        "lane on the wrist and choose a source (unpin the lane first if you pinned it)."
+                "needs-source" -> "No source picked on the wrist yet — edit the lane on the watch and choose one."
                 "no-data" -> "Its source has no value right now; it fills in when the app has one."
-                else -> "No value on the watch yet — tap this lane on the wrist and pick a source."
+                else -> "No value on the watch yet — edit the lane on the wrist and pick a source."
             }
         }
 }

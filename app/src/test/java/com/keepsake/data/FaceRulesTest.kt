@@ -111,4 +111,26 @@ class FaceRulesTest {
         assertEquals(0.0, LeanConfig(false, false, false, false).savings, 0.0001)
         assertEquals(2.0, LeanConfig(true, true, true, true).savings, 0.0001)
     }
+
+    @Test
+    fun installingLeanKeepsSecondsChoice() {
+        val lean = LeanConfig(
+            dimAmbient = false,
+            minuteHands = false,
+            sixteenColour = false,
+            flatAmbient = false,
+        )
+        val before = Face(
+            id = "f",
+            name = "Seconds",
+            photoUri = "content://photo/1",
+            secondsStyle = SecondsStyle.Hand,
+            lean = lean,
+        )
+        val next = before.installLean()
+        assertTrue(next.leanInstalled)
+        assertEquals(lean, next.lean)
+        assertEquals(SecondsStyle.Hand, next.secondsStyle)
+        assertEquals(lean, next.fullLean)
+    }
 }

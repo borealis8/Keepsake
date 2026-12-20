@@ -319,13 +319,7 @@ fun LeanScreen(
             confirmButton = {
                 TextButton(onClick = {
                     confirmInstall = false
-                    val base = face.fullLean ?: face.lean
-                    val next = face.copy(
-                        lean = LeanConfig.Lean.copy(sixteenColour = face.lean.sixteenColour),
-                        leanInstalled = true,
-                        fullLean = if (face.leanInstalled) face.fullLean else base,
-                    )
-                    send(next)
+                    send(face.installLean())
                 }) { Text("Replace with Lean", color = Ink.Battery) }
             },
             dismissButton = {

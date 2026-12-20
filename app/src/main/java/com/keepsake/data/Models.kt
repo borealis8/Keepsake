@@ -230,6 +230,12 @@ data class Face(
     /** The filled lanes, in dial order. */
     val complications: List<Complication> get() = lanes.filterNotNull()
 
+    /** Marks Lean installed without discarding the wearer's chosen switches. */
+    fun installLean(): Face = copy(
+        leanInstalled = true,
+        fullLean = fullLean ?: lean,
+    )
+
     val subtitle: String
         get() = "${layout.label} · ${complications.size} complications"
 

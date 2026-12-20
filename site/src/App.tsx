@@ -563,17 +563,15 @@ export default function App() {
           </div>
           <div className="connect__body">
             <ol className="steps">
-              <li>Long-press the dial, then tap the pencil.</li>
               <li>
-                If no pencil opens, that build does not offer the editor on a canvas face: use the
-                face picker instead — Settings → Display → Watch face, or the gallery — select
-                Keepsake and take its edit entry.
+                Long-press the dial, then tap <strong>Edit watch face</strong>. The same button is at
+                the bottom of the picker from Settings → Display → Change watch face.
               </li>
               <li>
-                If the picker has no edit entry either, apply Keepsake again. The face restarts,
-                enumerates its slots, and the phone's Watch tab reports what the wrist now holds.
+                Tap the lane in the editor's list and pick its app. A lane the phone added after
+                the face started has no source until you pick one here; applying the face again
+                does not seed a missing binding.
               </li>
-              <li>Tap the slot at the position in the map above.</li>
               <li>
                 A pinned lane offers nothing to pick: its name already decided the app, so change
                 the lane or unpin it on the phone. An unpinned lane takes any source you like.
@@ -594,7 +592,7 @@ export default function App() {
                     <th scope="col">when</th>
                     <th scope="col">a re-push</th>
                     <th scope="col">applying the face</th>
-                    <th scope="col">a wrist tap</th>
+                    <th scope="col">a wrist pick</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -602,7 +600,7 @@ export default function App() {
                     <th scope="row">empty</th>
                     <td>nothing chosen for the position yet</td>
                     <td>stays empty</td>
-                    <td>seeds the name's provider</td>
+                    <td>keeps it empty</td>
                     <td>sets any source you pick</td>
                   </tr>
                   <tr>
@@ -616,14 +614,14 @@ export default function App() {
                     <th scope="row">pinned</th>
                     <td>set on the phone, per lane</td>
                     <td>keeps its source</td>
-                    <td>re-asserts the named provider</td>
+                    <td>keeps the fixed provider</td>
                     <td>offers nothing to pick</td>
                   </tr>
                 </tbody>
               </table>
               <p className="footnote">
-                A face saved before the positional slot ids landed shows blank lanes until it is
-                applied again from the watch's picker, and the Watch tab says so. A lane answering
+                A face saved before the positional slot ids landed shows blank lanes until each
+                lane is picked in the watch face editor, and the Watch tab says so. A lane answering
                 with a different app than its name asks for is a fault when you pinned it and your
                 own pick when you changed it on the wrist; a pinned lane with nothing answering gets
                 its own line.

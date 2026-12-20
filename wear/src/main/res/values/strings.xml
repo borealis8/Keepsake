@@ -2,4 +2,5 @@
 <resources>
     <string name="watch_face_name">Keepsake</string>
     <string name="watch_face_description">Your photos, worn well. Pick a complication from the watch face editor.</string>
+    <string name="watch_face_editor">Edit Keepsake</string>
 </resources>

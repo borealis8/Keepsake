@@ -11,6 +11,7 @@ import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
+import android.util.Log
 import android.view.SurfaceHolder
 import androidx.wear.watchface.CanvasComplicationFactory
 import androidx.wear.watchface.CanvasType
@@ -69,7 +70,7 @@ class KeepsakeWatchFaceService : WatchFaceService() {
         // no slot can never draw anything, however the phone names it afterwards.
         // A lane the phone adds to a running face therefore has to land in a slot
         // that was already there, and a blank name simply leaves it without a
-        // default source until the wearer picks one or applies the face again.
+        // default source until the wearer picks one in the watch face editor.
         val slots = slotBounds.indices.mapNotNull { index ->
             slot(
                 config.slotId(index),
@@ -601,6 +602,7 @@ private class PhotoFaceRenderer(
             configStamp = stamp
             seenGeneration = FaceRefresh.generation()
             config = FaceCache.readConfig(context)
+            syncSlotPolicies(config)
             // The frame rate used to be fixed for the life of the face, so a move
             // between minute and second resolution, or between a ring and a hand,
             // needed a restart to take effect — and the restart is what froze the
@@ -614,6 +616,44 @@ private class PhotoFaceRenderer(
             }
         }
         return config
+    }
+
+    /** The lane names last sent to the slot manager as default policies. */
+    private var policySignature = ""
+
+    /**
+     * A phone push can add or rename lanes while this face is running. Update the
+     * host's recorded defaults so the current name is used the next time a slot is
+     * seeded. Wear OS keeps an existing binding, so a lane added to a running face
+     * gets its binding when the wearer picks it in the watch face editor.
+     */
+    private fun syncSlotPolicies(config: FaceConfig) {
+        val signature = slotBounds.indices.joinToString("|") {
+            config.complications.getOrNull(it).orEmpty()
+        }
+        if (signature == policySignature) return
+        policySignature = signature
+        var changed = false
+        slots.complicationSlots.forEach { (id, slot) ->
+            val index = config.laneIndex(id)
+            val policy = if (index in slotBounds.indices) {
+                config.complications.getOrNull(index)?.takeIf { it.isNotBlank() }
+                    ?.let { LaneRouting.route(it).policy }
+                    ?: DefaultComplicationDataSourcePolicy()
+            } else {
+                DefaultComplicationDataSourcePolicy()
+            }
+            if (slot.defaultDataSourcePolicy == policy) return@forEach
+            runCatching {
+                ComplicationSlotCompat.setDefaultPolicy(slot, policy)
+                changed = true
+            }.onFailure { Log.w("KeepsakeSync", "Slot $id policy not updated", it) }
+        }
+        if (!changed) return
+        runCatching {
+            ComplicationSlotCompat.publishComplications(slots)
+            Log.i("KeepsakeSync", "Slot defaults updated")
+        }.onFailure { Log.w("KeepsakeSync", "Slot defaults not published", it) }
     }
 
     override fun render(
@@ -806,10 +846,6 @@ private class PhotoFaceRenderer(
                 // none of these apps installed.
                 .put("app", appName)
                 .put("pinned", config.pinnedLane(index))
-                // False when another app is answering than the one the lane names,
-                // whether or not the lane is pinned. On a pinned lane that is a
-                // fault; unpinned it may be the wearer's own pick on the wrist, so
-                // the report states it and the phone leaves the judgement there.
                 // False when another app is answering than the one the lane names,
                 // whether or not the lane is pinned. On a pinned lane that is a
                 // fault; unpinned it may be the wearer's own pick on the wrist, so

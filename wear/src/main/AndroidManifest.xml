@@ -37,6 +37,9 @@
             <meta-data
                 android:name="com.google.android.wearable.watchface.preview_circular"
                 android:resource="@drawable/preview_face" />
+            <meta-data
+                android:name="com.google.android.wearable.watchface.wearableConfigurationAction"
+                android:value="androidx.wear.watchface.editor.action.WATCH_FACE_EDITOR" />
 
             <intent-filter>
                 <action android:name="android.service.wallpaper.WallpaperService" />
@@ -54,6 +57,19 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".FaceEditorActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:label="@string/watch_face_editor"
+            android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+            <intent-filter>
+                <action android:name="androidx.wear.watchface.editor.action.WATCH_FACE_EDITOR" />
+                <category android:name="com.google.android.wearable.watchface.category.WEARABLE_CONFIGURATION" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+
         <service
             android:name=".KeepsakeDataListener"
             android:exported="true">
@@ -68,10 +84,9 @@
                     android:host="*"
                     android:pathPrefix="/keepsake/delete" />
             </intent-filter>
-            <!-- Every message the phone sends: the photo question, the report
-                 question, and the request to open the picker on a slot. The
-                 prefix is the whole namespace, because a path left out here is a
-                 message this service never hears about. -->
+            <!-- Every message the phone sends: the photo question and the
+                 report question. The prefix is the whole namespace, because a
+                 path left out here is a message this service never hears about. -->
             <intent-filter>
                 <action android:name="com.google.android.gms.wearable.MESSAGE_RECEIVED" />
                 <data

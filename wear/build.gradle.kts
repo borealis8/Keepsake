@@ -71,6 +71,7 @@ tasks.matching { it.name == "assembleRelease" }.configureEach { finalizedBy(writ
 dependencies {
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.wear.watchface:watchface:1.2.1")
+    implementation("androidx.wear.watchface:watchface-editor:1.2.1")
     implementation("androidx.wear.watchface:watchface-complications-rendering:1.2.1")
     implementation("com.google.android.gms:play-services-wearable:18.2.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")

@@ -1224,7 +1224,7 @@ private fun LaneCheckCard(
                 text = "A lane keeps the app it was given: Wear OS stores one app per position and " +
                     "gives a watch face no way to replace it. This list decides the names and the " +
                     "order; where the wrist still answers with another app, the lane above says so " +
-                    "and one tap on that lane on the watch picks the app the name asks for.",
+                    "and opening that lane in the watch's editor lets you pick the app the name asks for.",
                 style = MaterialTheme.typography.bodySmall,
                 color = Ink.Muted,
             )

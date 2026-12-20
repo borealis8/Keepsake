@@ -85,7 +85,7 @@ If the watch is paired to the phone with Bluetooth debugging instead, run
 from the phone's side; Wi-Fi is the shorter path.
 
 4. On the watch: **Settings → Display → Watch face**, scroll to the end, pick
-   **Keepsake**, then tap the face to assign complications.
+   **Keepsake**, then open its editor to assign complications.
 
 Both APKs use the same application id (`com.keepsake`) and must be signed with the
 same key: the Wearable Data Layer is private to the package, so the phone can only
@@ -131,8 +131,8 @@ face that can draw anything.
    had and draws at once, instead of having no slot at all — name-keyed ids were
    tried, and a newly named lane could not be drawn or reported, which is five
    lanes on the phone and two on the wrist. What a position keeps is its binding:
-   name a different app there and the old one stays until it is picked on the
-   wrist or the face is applied again.
+   name a different app there and the old one stays until it is picked in the
+   watch face editor.
    The type matters as much as the provider — media and assistant declare
    LONG_TEXT and no SHORT_TEXT — because a default type a provider does not
    declare is never seeded. Pinning (`setFixedComplicationDataSource`) is **per
@@ -144,9 +144,10 @@ face that can draw anything.
    reporting why, instead of borrowing sunrise and sunset; the clock app's lanes
    keep the date behind them. The drawable's background and border are stripped,
    so a complication reads as icon plus value on the photo instead of a box with
-   the value inside it. Defaults and pins are built when the face starts, so a
-   new lane list or a fresh pin takes effect the next time the face is applied
-   (or the watch reboots); the report's `match` field marks any lane answering
+   the value inside it. Defaults and pins are built when the face starts; a push
+   updates the host's recorded defaults on a running face, but a lane added later
+   takes its binding when it is picked in the editor, and a fresh pin takes effect
+   when the face next starts. The report's `match` field marks any lane answering
    with an app other than the one its name asks for, pinned or not, and `pinned`
    says whether that is a fault or the wearer's own pick on the wrist. A lane
    changed on the watch itself applies immediately.
@@ -279,8 +280,8 @@ stays at 85.
   `no-data` in `/keepsake/report`, so "sent" is never mistaken for "six lanes
      arrived" and a weather lane waiting on the watch's location is not blamed on
    the phone. A face saved before the positional slot ids landed comes up with
-   blank lanes until the face is applied again from the watch's picker, and the
-   Watch tab says so in its own note above the report.
+   blank lanes until each lane is picked in the watch face editor, and the Watch tab
+   says so in its own note above the report.
 - **OLED blacks** — Design → OLED blacks crushes each channel under 12/255 to
   true black, so those pixels switch off on an OLED panel. It runs through the
   same colour matrix in the preview and the pushed photo, so the two cannot
