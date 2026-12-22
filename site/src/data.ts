@@ -2,16 +2,16 @@
 
 export const apk = {
   file: "keepsake-1.0.0.apk",
-  bytes: 2_365_353,
-  sha256: "ffe8675c38d077acbd7682da71bd7a16537be275fe37079c5954154dad17647a",
+  bytes: 2_364_945,
+  sha256: "52c5238db767ac9a607a89c39b22b081841f5896e8aacabab6aa2b484756c2cd",
   built: "2026-12-20",
 };
 
 /** The watch side: the phone app pushes the face, this draws it. */
 export const wearApk = {
   file: "keepsake-wear-1.0.0.apk",
-  bytes: 1_810_850,
-  sha256: "951ba092e49b6bd5a6a2a899be29e11f611c177b311ece4a6c2ec53f36fa64ae",
+  bytes: 1_883_519,
+  sha256: "32761f4436d2e3d2c728e29905512784e780199d763513ed0bf2de6e1e7a4492",
   built: "2026-12-20",
 };
 
