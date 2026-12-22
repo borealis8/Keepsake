@@ -4,7 +4,6 @@
 
 <p align="center">
   <a href="https://github.com/borealis8/Keepsake/releases/latest"><img src="https://img.shields.io/github/v/release/borealis8/Keepsake?style=for-the-badge&label=release&color=f0a03c" alt="Latest release"></a>
-  <a href="https://github.com/borealis8/Keepsake/actions/workflows/android.yml"><img src="https://github.com/borealis8/Keepsake/actions/workflows/android.yml/badge.svg?branch=main" alt="Android CI"></a>
   <img src="https://img.shields.io/badge/Android-10%2B-3ddc84?style=for-the-badge&logo=android&logoColor=white" alt="Android 10 or newer">
   <img src="https://img.shields.io/badge/Wear%20OS-5-4285f4?style=for-the-badge&logo=wearos&logoColor=white" alt="Wear OS 5">
   <a href="#licence"><img src="https://img.shields.io/badge/License-MIT-f0a03c?style=for-the-badge" alt="MIT license"></a>
@@ -23,7 +22,7 @@
 
 Pick a photo on your phone. The app crops it to fit the round watch screen, lets you style it, and sends it to your watch. Your watch then shows that photo behind the time, the date and up to seven small live panels.
 
-It is made for people who want their own photo on their wrist without uploading it to a website or paying for a subscription. There is no account and no telemetry. Keepsake reads only the photo folder you choose.
+It is made for people who want their own photo on their wrist without paying for a subscription or sending photos to a Keepsake server. There is no account and no telemetry. Keepsake reads only the photo folder you choose.
 
 Built and tested with:
 
@@ -38,7 +37,7 @@ Built and tested with:
 | **Make the face yours** | Crop, zoom, move the focus, change the colour treatment, pick the hand colour, move the clock, and add a seconds ring or hand. |
 | **See useful info at a glance** | Add up to seven live panels from apps on your watch: steps, battery, weather, sunrise, date, moon phase, timer, alarm, next event, media controls, Gemini and more. |
 | **Save battery** | Switch to **Lean** for a dim or black ambient screen, minute updates and a reduced-colour photo. Your full design stays saved for one-tap restore. |
-| **Keep things private** | Use the face offline. Photos go straight from your phone to your watch, not through a server. |
+| **Keep things private** | Use the face offline. Photos go straight from your phone to your watch and do not go through a Keepsake server. |
 
 > **What is a complication?**
 > On a smartwatch, a small live panel such as the weather or your step count is called a *complication*. Keepsake has room for up to seven of them. Your watch apps fill them in, and each app can be changed later from the watch face editor.
@@ -128,7 +127,7 @@ npm run dev
 
 Release builds use a signing key kept outside this repository. See [docs/TECHNICAL.md](docs/TECHNICAL.md) for release signing, the full technical explanation, frame measurements, checks and known limits.
 
-GitHub Actions builds both release APKs on every push to `main`. The workflow is in [`.github/workflows/android.yml`](.github/workflows/android.yml).
+To build release APKs in GitHub Actions, add the repository signing secrets listed in [docs/TECHNICAL.md](docs/TECHNICAL.md#github-actions-release-signing). The workflow is in [`.github/workflows/android.yml`](.github/workflows/android.yml).
 
 ## Project layout
 

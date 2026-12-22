@@ -59,6 +59,34 @@ file is missing, so it never falls back to the debug key. APKs signed with the
 old debug key cannot update over this key: uninstall older debug-signed phone and
 watch builds before installing the release-signed APKs.
 
+#### GitHub Actions release signing
+
+The Android CI workflow builds both release APKs on Ubuntu. Add these repository
+secrets under **Settings → Secrets and variables → Actions**:
+
+| Secret | Value |
+| --- | --- |
+| `KEEPSAKE_KEYSTORE_BASE64` | Base64 text of `keepsake-release.jks` |
+| `KEEPSAKE_KEY_ALIAS` | `keyAlias` from `keystore.properties` (usually `keepsake-release`) |
+| `KEEPSAKE_KEY_PASSWORD` | `keyPassword` from `keystore.properties` |
+| `KEEPSAKE_KEYSTORE_PASSWORD` | `storePassword` from `keystore.properties` |
+
+On Git Bash, print the keystore's base64 text with:
+
+```bash
+base64 -w0 ~/.config/keepsake/keepsake-release.jks
+```
+
+On Windows PowerShell, use:
+
+```powershell
+[Convert]::ToBase64String([IO.File]::ReadAllBytes("$HOME\.config\keepsake\keepsake-release.jks"))
+```
+
+The workflow writes the keystore and `keystore.properties` into
+`~/.config/keepsake/` on the runner, then Gradle reads them. Secrets are not
+stored in the repository. Do not commit the keystore or the properties file.
+
 **Phone (Pixel 6a)**
 
 ```bash
