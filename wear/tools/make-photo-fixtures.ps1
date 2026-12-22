@@ -5,17 +5,21 @@ Builds the three photo fixtures the adaptive-dim screenshots are taken with:
   sun.png      the dark photo with a small sun inside the top lane
   dark.png     the plain dark photo
 
+The two base photos are drawn locally with System.Drawing, so the script needs
+no image files or network access.
+
 It also prints the tone and dim the face should choose for each, using the same
 arithmetic as PhotoFaceRenderer.laneTone and valueScrim, so a run can be checked
 against the screenshots without the watch in front of you. (The output is a
 prediction: the face reads its own decode of the same file, and the two can
 differ by a pixel level or two.)
 
-The sun is composited rather than generated so its position is exact: the dial
-is a centred crop of the photo, and the top lane covers y 0.09-0.22 of the dial,
-so dial (227, 70) on a 454 px dial is source (700, 116) on these 1392x752 photos.
-At the default 12 px diameter the disc is about 7 dial px across — small enough
-to hide behind a digit, which is the case the lane sampler has to catch.
+The sun is composited rather than drawn into the base photo so its position is
+exact: the dial is a centred crop of the photo, and the top lane covers
+y 0.09-0.22 of the dial, so dial (227, 70) on a 454 px dial is source (700, 116)
+on these 1392x752 photos. At the default 12 px diameter the disc is about 7 dial
+px across — small enough to hide behind a digit, which is the case the lane
+sampler has to catch.
 
 Usage:
   powershell -NoProfile -ExecutionPolicy Bypass -File make-photo-fixtures.ps1
@@ -25,14 +29,15 @@ Usage:
 [CmdletBinding()]
 param(
     [string]$OutDir = (Join-Path $PSScriptRoot 'fixtures'),
-    [string]$BrightUrl = 'https://www.codebuff.com/api/v1/generate-image/36fa1255-f66f-424b-acad-a907a24408f5.jpg',
-    [string]$DarkUrl = 'https://www.codebuff.com/api/v1/generate-image/066e0b12-f557-4339-8b4b-c236b8d05694.jpg',
     [int]$SunDiameter = 12,
     [int]$SunX = 700,
     [int]$SunY = 116
 )
 
 Add-Type -AssemblyName System.Drawing
+
+$photoWidth = 1392
+$photoHeight = 752
 
 # The lanes as fractions of the dial, in reading order; keep in step with
 # slotBounds in KeepsakeWatchFaceService.kt.
@@ -45,14 +50,109 @@ $lanes = @(
 )
 $greyLimit = 107.0
 
-function Save-AsPng([string]$url, [string]$path) {
-    $jpg = [System.IO.Path]::ChangeExtension($path, '.jpg')
-    if (-not (Test-Path $jpg)) { Invoke-WebRequest -Uri $url -OutFile $jpg | Out-Null }
-    $src = [System.Drawing.Image]::FromFile($jpg)
-    $bmp = New-Object System.Drawing.Bitmap($src.Width, $src.Height, [System.Drawing.Imaging.PixelFormat]::Format24bppRgb)
+function New-BrightPhoto([string]$path) {
+    $bmp = New-Object System.Drawing.Bitmap($photoWidth, $photoHeight, [System.Drawing.Imaging.PixelFormat]::Format24bppRgb)
     $g = [System.Drawing.Graphics]::FromImage($bmp)
-    $g.DrawImage($src, 0, 0, $src.Width, $src.Height)
-    $g.Dispose(); $src.Dispose()
+    $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::HighQuality
+    $g.PixelOffsetMode = [System.Drawing.Drawing2D.PixelOffsetMode]::HighQuality
+
+    $skyRect = New-Object System.Drawing.Rectangle(0, 0, $photoWidth, $photoHeight)
+    $sky = New-Object System.Drawing.Drawing2D.LinearGradientBrush(
+        $skyRect,
+        [System.Drawing.Color]::FromArgb(255, 232, 242, 252),
+        [System.Drawing.Color]::FromArgb(255, 255, 252, 244),
+        90.0)
+    $g.FillRectangle($sky, $skyRect)
+    $sky.Dispose()
+
+    # A pale far ridge behind a high snowy peak.
+    $back = [System.Drawing.Point[]]@(
+        (New-Object System.Drawing.Point(0, 500)),
+        (New-Object System.Drawing.Point(190, 430)),
+        (New-Object System.Drawing.Point(390, 505)),
+        (New-Object System.Drawing.Point(610, 420)),
+        (New-Object System.Drawing.Point(860, 505)),
+        (New-Object System.Drawing.Point(1080, 440)),
+        (New-Object System.Drawing.Point(1392, 500)),
+        (New-Object System.Drawing.Point(1392, 752)),
+        (New-Object System.Drawing.Point(0, 752))
+    )
+    $backBrush = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(255, 211, 228, 243))
+    $g.FillPolygon($backBrush, $back)
+    $backBrush.Dispose()
+
+    $peak = [System.Drawing.Point[]]@(
+        (New-Object System.Drawing.Point(470, 752)),
+        (New-Object System.Drawing.Point(760, 250)),
+        (New-Object System.Drawing.Point(880, 330)),
+        (New-Object System.Drawing.Point(1010, 270)),
+        (New-Object System.Drawing.Point(1280, 752))
+    )
+    $peakBrush = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(255, 238, 245, 252))
+    $g.FillPolygon($peakBrush, $peak)
+    $peakBrush.Dispose()
+
+    $snow = [System.Drawing.Point[]]@(
+        (New-Object System.Drawing.Point(680, 376)),
+        (New-Object System.Drawing.Point(760, 250)),
+        (New-Object System.Drawing.Point(880, 330)),
+        (New-Object System.Drawing.Point(823, 360)),
+        (New-Object System.Drawing.Point(790, 338)),
+        (New-Object System.Drawing.Point(752, 385)),
+        (New-Object System.Drawing.Point(730, 360))
+    )
+    $snowBrush = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(255, 255, 255, 255))
+    $g.FillPolygon($snowBrush, $snow)
+    $snowBrush.Dispose()
+
+    $foreground = [System.Drawing.Point[]]@(
+        (New-Object System.Drawing.Point(0, 660)),
+        (New-Object System.Drawing.Point(300, 620)),
+        (New-Object System.Drawing.Point(650, 680)),
+        (New-Object System.Drawing.Point(980, 625)),
+        (New-Object System.Drawing.Point(1392, 665)),
+        (New-Object System.Drawing.Point(1392, 752)),
+        (New-Object System.Drawing.Point(0, 752))
+    )
+    $foregroundBrush = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(255, 250, 253, 255))
+    $g.FillPolygon($foregroundBrush, $foreground)
+    $foregroundBrush.Dispose()
+
+    $g.Dispose()
+    $bmp.Save($path, [System.Drawing.Imaging.ImageFormat]::Png)
+    $bmp.Dispose()
+}
+
+function New-DarkPhoto([string]$path) {
+    $bmp = New-Object System.Drawing.Bitmap($photoWidth, $photoHeight, [System.Drawing.Imaging.PixelFormat]::Format24bppRgb)
+    $g = [System.Drawing.Graphics]::FromImage($bmp)
+    $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::HighQuality
+
+    $skyRect = New-Object System.Drawing.Rectangle(0, 0, $photoWidth, $photoHeight)
+    $sky = New-Object System.Drawing.Drawing2D.LinearGradientBrush(
+        $skyRect,
+        [System.Drawing.Color]::FromArgb(255, 9, 14, 24),
+        [System.Drawing.Color]::FromArgb(255, 25, 33, 45),
+        90.0)
+    $g.FillRectangle($sky, $skyRect)
+    $sky.Dispose()
+
+    $ridge = [System.Drawing.Point[]]@(
+        (New-Object System.Drawing.Point(0, 560)),
+        (New-Object System.Drawing.Point(210, 500)),
+        (New-Object System.Drawing.Point(410, 570)),
+        (New-Object System.Drawing.Point(650, 475)),
+        (New-Object System.Drawing.Point(900, 565)),
+        (New-Object System.Drawing.Point(1120, 505)),
+        (New-Object System.Drawing.Point(1392, 555)),
+        (New-Object System.Drawing.Point(1392, 752)),
+        (New-Object System.Drawing.Point(0, 752))
+    )
+    $ridgeBrush = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(255, 5, 8, 14))
+    $g.FillPolygon($ridgeBrush, $ridge)
+    $ridgeBrush.Dispose()
+
+    $g.Dispose()
     $bmp.Save($path, [System.Drawing.Imaging.ImageFormat]::Png)
     $bmp.Dispose()
 }
@@ -120,8 +220,8 @@ $bright = Join-Path $OutDir 'bright.png'
 $dark = Join-Path $OutDir 'dark.png'
 $sun = Join-Path $OutDir 'sun.png'
 
-Save-AsPng $BrightUrl $bright
-Save-AsPng $DarkUrl $dark
+New-BrightPhoto $bright
+New-DarkPhoto $dark
 Add-Sun $dark $sun $SunDiameter $SunX $SunY
 
 foreach ($name in @('bright', 'sun', 'dark')) {
