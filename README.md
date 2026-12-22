@@ -1,349 +1,152 @@
-# Keepsake
+<div align="center">
+  <img src="docs/hero.png" alt="Keepsake: your photo, on your wrist" width="100%">
+</div>
 
-Turn a folder of photos into watch faces for a Google Pixel Watch, and keep a
-battery-first copy of the same face one tap away.
+<p align="center">
+  <a href="https://github.com/borealis8/Keepsake/releases/latest"><img src="https://img.shields.io/github/v/release/borealis8/Keepsake?style=for-the-badge&label=release&color=f0a03c" alt="Latest release"></a>
+  <a href="https://github.com/borealis8/Keepsake/actions/workflows/android.yml"><img src="https://github.com/borealis8/Keepsake/actions/workflows/android.yml/badge.svg?branch=main" alt="Android CI"></a>
+  <img src="https://img.shields.io/badge/Android-10%2B-3ddc84?style=for-the-badge&logo=android&logoColor=white" alt="Android 10 or newer">
+  <img src="https://img.shields.io/badge/Wear%20OS-5-4285f4?style=for-the-badge&logo=wearos&logoColor=white" alt="Wear OS 5">
+  <a href="#licence"><img src="https://img.shields.io/badge/License-MIT-f0a03c?style=for-the-badge" alt="MIT license"></a>
+</p>
 
-Two apps in one repository:
+<p align="center">
+  <a href="#download-keepsake"><b>Download</b></a> ·
+  <a href="#what-is-keepsake"><b>What it does</b></a> ·
+  <a href="#how-it-works"><b>How it works</b></a> ·
+  <a href="#build-from-source"><b>Build it yourself</b></a>
+</p>
 
-- **`:app`** — the phone designer (Kotlin + Jetpack Compose, Pixel 6a and up).
-  Reads a folder you pick, builds a dial from any photo, previews it on a round
-  Pixel Watch mock, and models the battery cost of leaner copies.
-- **`:wear`** — the watch face itself (Wear OS 5 and below). It draws your
-  photo with the time and **up to seven real complication lanes** the wearer fills from
-  the watch's own complication picker, drawn without the stock box or border so
-  they sit on the photo rather than on a plate inside it. It renders offline
-  from what the phone sent it.
+## What is Keepsake?
 
-```
-phone:  Faces ──► Folders ──► Compose ──► Design / Watch ──► Lean ──► Install on watch
-                                                                            │
-                                        Wearable Data Layer  /keepsake/face  │
-                                                                            ▼
-watch:                                             Keepsake watch face (canvas)
-```
+**Keepsake turns one photo into a custom watch face for a Pixel Watch.**
 
-## Install
+Pick a photo on your phone. The app crops it to fit the round watch screen, lets you style it, and sends it to your watch. Your watch then shows that photo behind the time, the date and up to seven small live panels.
 
-Release APKs are minified and resource-shrunk, and signed with a dedicated
-release key stored outside this repository.
+It is made for people who want their own photo on their wrist without uploading it to a website or paying for a subscription. There is no account and no telemetry. Keepsake reads only the photo folder you choose.
 
-| APK | Debug | Release |
-| --- | --- | --- |
-| Phone (`com.keepsake`) | 52.0 MB | **2.2 MB** |
-| Watch (`com.keepsake`) | 11.8 MB | **1.7 MB** |
+Built and tested with:
 
-```bash
-./gradlew :app:assembleRelease :wear:assembleRelease
-```
+- **Phone:** Android 10 or newer (tested on a Pixel 6a).
+- **Watch:** Wear OS 5 (tested on a first-generation Pixel Watch).
 
-### Release signing
+## What you can do
 
-The phone and watch release APKs use the same dedicated release key. The key is
-not in this repository. Gradle reads it from
-`~/.config/keepsake/keystore.properties`, or from the file named by the
-`KEEPSAKE_KEYSTORE_PROPERTIES` environment variable. That file names the
-keystore and holds its passwords:
-
-```properties
-storeFile=keepsake-release.jks
-storePassword=<password>
-keyAlias=keepsake-release
-keyPassword=<password>
-```
-
-A relative `storeFile` is resolved from the properties file's folder. Keep both
-files out of git and back them up. A release build fails when the properties
-file is missing, so it never falls back to the debug key. APKs signed with the
-old debug key cannot update over this key: uninstall older debug-signed phone and
-watch builds before installing the release-signed APKs.
-
-**Phone (Pixel 6a)**
-
-```bash
-adb install -r app/build/outputs/apk/release/app-release.apk
-```
-
-Or push to GitHub and download both APKs from the run's artifacts, or open the
-folder in Android Studio and Run.
-
-**Watch (Pixel Watch)**
-
-1. On the watch: **Settings → System → About → versions** and tap the build number
-   seven times to unlock **Developer options**.
-2. **Developer options → Wireless debugging → Pair new device**. Keep that screen
-   open; it shows a pairing code and an IP:port.
-3. On the computer:
-
-```bash
-adb pair <watch-ip>:<pair-port>       # enter the code shown on the watch
-adb connect <watch-ip>:<debug-port>   # the port on the Wireless debugging screen
-adb -s <watch-ip>:<debug-port> install -r wear/build/outputs/apk/release/wear-release.apk
-```
-
-If the watch is paired to the phone with Bluetooth debugging instead, run
-`adb forward tcp:4444 localabstract:/adb-hub` and `adb connect 127.0.0.1:4444`
-from the phone's side; Wi-Fi is the shorter path.
-
-4. On the watch: **Settings → Display → Watch face**, scroll to the end, pick
-   **Keepsake**, then open its editor to assign complications.
-
-Both APKs use the same application id (`com.keepsake`) and must be signed with the
-same key: the Wearable Data Layer is private to the package, so the phone can only
-talk to the watch face when both come from the same build machine (or the same CI
-run). Mixing a locally built phone APK with a CI-built watch APK silently breaks
-the transfer.
-
-Requirements: JDK 17+, Android SDK platform 34 (compileSdk 34, minSdk 30, which
-covers Wear OS 3 through 5.1). Wrapper pins Gradle 8.7, AGP 8.6.0.
-
-## How the install actually works
-
-Facer and friends work the same way: the phone is the editor, and the watch runs a
-face that can draw anything.
-
-1. `WearSync` crops the photo to the dial (zoom + focus), applies the treatment
-   colour matrix, scales it to 384 px, optionally drops it to two bits per
-   channel, and encodes one WebP, stepping quality and then size down until it is
-   under 92 KB. The Data Layer rejects a data item, asset included, over 100 KB
-   outright, so the ceiling is the transfer's own limit rather than a preference:
-   a busy frame steps down in size until it fits instead of failing to send.
-2. That image goes up as an **Asset** beside a small **DataMap** (hand colour, first
-   complication, lean switches) on path `/keepsake/face`.
-3. `KeepsakeDataListener` on the watch writes both into app storage, so the face
-   keeps working when the phone is away.
-4. `KeepsakeWatchFaceService` renders the photo, the time, and seven
-   `ComplicationSlot`s — one across the top, a pair beside the date, then two
-   rows of two under the digits, so a face can carry weather, battery, steps,
-   sunset and an icon lane at once. Each lane accepts short text, long text, a
-   ranged value, an icon or a small image, because a lane that accepts only
-   short text goes blank on a provider that answers with an icon. The wearer picks what fills each one from the system
-   complication picker (this watch lists 47 providers); the phone's picks are
-   applied to the lanes in order as the defaults. The phone offers fifteen:
-   steps, battery, date, day, weather, next event, sunrise, world clock, alarm,
-   timer, notifications, app shortcut, moon phase, Gemini and media.
-   `LaneRouting` is the one table that turns a saved name into a source: a
-   system lane names a system data source, an app lane names that app's
-   complication provider and the type that provider declares. Wear OS stores a
-   slot's source against its slot id and 1.2.1 exposes no API to rebind one, and
-   it enumerates a face's slots only when the face starts: so the ids are the
-   dial's positions (`500 + index`), one slot built for each of the seven on
-   every start. A lane the phone adds later lands in the slot its position always
-   had and draws at once, instead of having no slot at all — name-keyed ids were
-   tried, and a newly named lane could not be drawn or reported, which is five
-   lanes on the phone and two on the wrist. What a position keeps is its binding:
-   name a different app there and the old one stays until it is picked in the
-   watch face editor.
-   The type matters as much as the provider — media and assistant declare
-   LONG_TEXT and no SHORT_TEXT — because a default type a provider does not
-   declare is never seeded. Pinning (`setFixedComplicationDataSource`) is **per
-   lane and off by default**, turned on in the face's Complications list: pinned,
-   the wrist cannot repoint the lane, which is the only way the name stays true
-   once the wearer edits it. Unpinned, the name is only the source the slot
-   starts with, and the wearer can change it on the watch. Weather has no
-   fallback source: a watch without the weather app leaves that lane empty and
-   reporting why, instead of borrowing sunrise and sunset; the clock app's lanes
-   keep the date behind them. The drawable's background and border are stripped,
-   so a complication reads as icon plus value on the photo instead of a box with
-   the value inside it. Defaults and pins are built when the face starts; a push
-   updates the host's recorded defaults on a running face, but a lane added later
-   takes its binding when it is picked in the editor, and a fresh pin takes effect
-   when the face next starts. The report's `match` field marks any lane answering
-   with an app other than the one its name asks for, pinned or not, and `pinned`
-   says whether that is a fault or the wearer's own pick on the wrist. A lane
-   changed on the watch itself applies immediately.
-
-The Lean switches are wired to the watch, not just the model: dim or black
-ambient dial, minute-tick redraws when minute-resolution time is on, and
-the reduced-colour photo.
-
-## The site
-
-`site/` is a Vite + React page that shows the app in action without a phone: the
-exported frames, the measured numbers, an interactive dial built from those same
-exports, a lane table in the order the restored face uses (Steps, Gemini, Media,
-Weather, Battery, Sunrise) with the wrist-side method for binding the two
-provider lanes and the per-lane pin that fixes one to its app, and an agent
-surface (`site/public/agent/`) with the manifest,
-the schema and the symptom-to-evidence guide an assistant can be handed.
-
-```bash
-cd site && npm install && npm run dev     # 127.0.0.1:5180
-```
-
-`site/MASTER.md` records the visual and interaction theses the page was built
-from. `npm run apk:publish` builds both release APKs, copies them into
-`site/public/` under the version in `scripts/apk-version.mjs`, updates the
-metadata in `src/data.ts` and the agent JSON, and rebuilds the site. It checks
-the version inside each APK and removes older keepsake files from `public/`.
-
-## Version 1.0
-
-- Reliable transfer: every push carries a revision and photo digest. The watch
-  stages and validates the photo, keeps one previous copy for rollback, ignores
-  an older revision (save or delete), and confirms a save or delete with an ack.
-  The phone shows "Saved on watch" only after the ack, checks whether the face is
-  active separately, and keeps one pending edit with manual Retry and Cancel. A
-  confirmed save clears the pending edit it answers; a confirmed delete clears
-  any pending edit. Older phone or watch builds have no ack path, so upgrade
-  both APKs together.
-- Framing: zoom, pan, background shade and clock height, with buttons as well as
-  dragging for TalkBack users.
-- Saved faces: favourites, one-tap restore of the previous face, a draft
-  suggestion after 8 new photos, and a confirmation before replacing the face on
-  the watch. New faces start with Steps and Battery. A face saved before 1.0
-  with the old default lanes (Steps, Battery, Date) loads with Steps and Battery
-  only; any other saved lane arrangement is kept.
-- Lean: installs the switches chosen on the Lean tab (dim ambient, minute
-  updates, reduced colour and black ambient), with the full design kept for
-  one-tap restore. Seconds use the chosen ring or hand when minute updates are off.
-- Privacy: Android backup is off, so face records and private image caches stay
-  out of backups. The watch copy, including the previous copy, can be deleted
-  from the phone and the watch confirms it. The watch receives a cropped WebP
-  built from pixels, so it carries no EXIF or location data. Manual crop export
-  writes a 384 px JPEG after EXIF, XMP and other metadata segments are stripped.
-  Decodes convert to sRGB on Android 12+ and follow the photo's EXIF orientation.
-- Compatibility: the watch was confirmed as a first-generation Pixel Watch on
-  Wear OS 5 (Android 15). Watch Face Format v4 and Watch Face Push need Wear OS
-  6, so the canvas face stays and manual export is the fallback.
-
-## Comparing the pushed frame with the preview
-
-The debug build carries an exporter that renders the frame a push would send,
-with no watch in the loop:
-
-```bash
-./gradlew :app:assembleDebug
-adb install -r app/build/outputs/apk/debug/app-debug.apk
-adb shell am start -n com.keepsake/.debug.PushFrameActivity --es face <face id>
-```
-
-Without `--es face` it exports the active face. `--es treatment Mono`,
-`--es layout Window` and `--ez oled true` export a variant without editing the
-saved face — useful for checking a setting the face is not currently using, or for
-comparing two settings against the same photo. **Save frame** writes to
-`Android/data/com.keepsake/files/`:
-
-| file | what it is |
+| You want to… | Keepsake lets you… |
 | --- | --- |
-| `push-frame.webp` | the exact asset bytes a push would send |
-| `push-frame.png` | the flattened bitmap the encoder was handed |
-| `push-frame-before-posterise.png` | the same pushed photo stopped before the posteriser: `WearSync.dialPhoto`, still continuous |
-| `preview-frame.png` | the phone's preview pipeline at 384 px: same crop, same matrix, from the 900 px decode, without the posterising or the encoding |
+| **Use your own photo** | Choose a folder and pick any photo. The original stays on your phone. |
+| **Make the face yours** | Crop, zoom, move the focus, change the colour treatment, pick the hand colour, move the clock, and add a seconds ring or hand. |
+| **See useful info at a glance** | Add up to seven live panels from apps on your watch: steps, battery, weather, sunrise, date, moon phase, timer, alarm, next event, media controls, Gemini and more. |
+| **Save battery** | Switch to **Lean** for a dim or black ambient screen, minute updates and a reduced-colour photo. Your full design stays saved for one-tap restore. |
+| **Keep things private** | Use the face offline. Photos go straight from your phone to your watch, not through a server. |
 
-The pushed bytes come from `WearSync.outgoingFrame`, the function `push` calls
-itself, and the pre-posterised photo from `WearSync.dialPhoto`, the function
-`outgoingFrame` runs before the posteriser, so neither can drift from a real
-push. Only the preview is built in the exporter, from the screen's decode at the
-screen's size. The status line posterises the pre-posterised photo and compares
-it with the pushed bitmap (`Bitmap.sameAs`), so a frame that stopped reproducing
-the push reads as a mismatch rather than as numbers worth measuring.
+> **What is a complication?**
+> On a smartwatch, a small live panel such as the weather or your step count is called a *complication*. Keepsake has room for up to seven of them. Your watch apps fill them in, and each app can be changed later from the watch face editor.
 
-The pre-posterised frame is the one to measure anything about the photo's own
-tone on: posterising collapses every channel to `0/85/170/255`, so a band like
-43–54 has no channel left to occupy in the pushed bytes and can only be inferred
-there. The status line states whether that frame posterises back into the pushed
-pixels exactly, so an exporter that stopped resembling the push says so instead
-of producing numbers that look meaningful. On the Image face it reproduces the
-push on 100.00% of channels, and the two exports differ by exactly −12 on 98.2%
-of them (the rest were already 0 and stay there).
+## Download Keepsake
 
-Measured at 384×384 on three variants (a dark scene, and a bright one in Full and
-Mono), every pushed frame contains exactly the four posterised levels
-`0/85/170/255` while its preview frame does not. Matching that posterisation
-brings 77–87% of pixels into agreement; of what remains, 32–66% sits within a few
-levels of a 43/128/213 band edge, and the mean signed offset is under 4 levels, so
-there is no systematic colour shift. A Window and a Full-bleed export of the same
-face are byte-identical: layout is drawn by the watch, not baked into the photo.
+The latest release is **[Keepsake 1.0.0](https://github.com/borealis8/Keepsake/releases/latest)**. Both APKs are attached to the [Releases page](https://github.com/borealis8/Keepsake/releases).
 
-Measured directly on the pre-posterised frame, with OLED blacks on, the crush is
-a flat −12 per channel that clamps at 0. On the Image face it moved 15.14% of
-channel values one posterise step down and none up: 25,206 channels from 85 to 0,
-18,091 from 170 to 85, 23,665 from 255 to 170 — the source values 43–54, 128–139
-and 213–224 respectively, and every channel in those three bands lands on a
-different level. A pixel at 43 and a pixel at 54 both go black; a pixel at 55
-stays at 85.
+<p align="center">
+  <a href="https://github.com/borealis8/Keepsake/releases/download/v1.0.0/keepsake-wear-1.0.0.apk"><img src="https://img.shields.io/badge/Download-Watch%20APK-f0a03c?style=for-the-badge&logo=wearos&logoColor=white" alt="Download the watch APK"></a>
+  <a href="https://github.com/borealis8/Keepsake/releases/download/v1.0.0/keepsake-1.0.0.apk"><img src="https://img.shields.io/badge/Download-Phone%20APK-2c2926?style=for-the-badge&logo=android&logoColor=white" alt="Download the phone APK"></a>
+</p>
 
-## What works today
+| File | Put it on | Size |
+| --- | --- | --- |
+| `keepsake-wear-1.0.0.apk` | Your Wear OS 5 watch, first | About 1.8 MB |
+| `keepsake-1.0.0.apk` | Your Android phone, second | About 2.3 MB |
 
-- **Faces / Folders / Compose / Detail / Lean** — folder picker (SAF, read-only,
-  no storage permission), photo grid, layout (Full bleed / Window / Dial),
-  treatment (Full / Dim / Bloom / Mono), hand colour, zoom, tap-to-refocus,
-  complications with an optional per-lane pin to the app a lane names, ambient
-  preview, per-face editing and delete.
-- **Install on watch** — pushes the flattened face over the data layer, then asks
-  the dial what it is showing and reports both: how many lanes carry a value, and
-  which ones are waiting for a source on the wrist. The Lean tab installs its own
-  version the same way.
-- **Watch report** — the Watch tab asks the face for a lane-by-lane report at any
-  time, and every lane says why it is empty: no source picked on the wrist, the
-  provider needs a permission there, or the source is bound but has no value yet.
-  The face sends those as `live`, `needs-source`, `needs-permission` and
-  `no-data` in `/keepsake/report`, so "sent" is never mistaken for "six lanes
-     arrived" and a weather lane waiting on the watch's location is not blamed on
-   the phone. A face saved before the positional slot ids landed comes up with
-   blank lanes until each lane is picked in the watch face editor, and the Watch tab
-   says so in its own note above the report.
-- **OLED blacks** — Design → OLED blacks crushes each channel under 12/255 to
-  true black, so those pixels switch off on an OLED panel. It runs through the
-  same colour matrix in the preview and the pushed photo, so the two cannot
-  disagree, and the row reports how much of the dial is lit — the number that
-  predicts ambient drain. With Reduced-colour photo on, the watch gets four steps
-  per channel and the crush moves the edge of each step: three narrow bands drop
-  a step, the rest of the photo keeps its value.
-- **Watch face** — photo dial, digital time, date, seven complication lanes,
-  ambient mode with a battery-first render, second-level time when
-  minute-resolution is off.
-- Faces, the active face and the folder grant persist in `filesDir/keepsake.json`.
+### Install in four steps
 
-## Checks run
+1. **Install the watch APK first.** Open Keepsake once on the watch. This creates the link the phone can send to.
+2. **Install the phone APK.** Allow installs from your browser or the Files app when Android asks.
+3. **Make a face.** Pick a photo folder in Keepsake, choose a photo, adjust the face, then tap **Install on watch**.
+4. **Pick Keepsake on the watch.** Go to **Settings → Display → Watch face**, scroll to **Keepsake**, and select it. To change the live panels, long-press the dial, tap **Edit watch face**, tap a panel, and choose an app.
 
-The release APKs were installed on an API 35 emulator: the minified phone app cold
-starts in 6.1 s (debug took 12.9 s), and the full path — system folder picker →
-DCIM grant → photo tile → compose → save → face detail — ran with an empty crash
-buffer. Note that Android 11+ refuses to grant the root of `Download`, which is
-why the walkthrough uses `DCIM`.
+Both APKs in a release are signed with the same key, so they can talk to each other. Install both from the same release. If an older debug-signed 1.0.0 build is on your phone or watch, uninstall it first.
 
-The phone APK was installed and driven on an API 35 emulator (Pixel-class
-1080×2400): cold launch, Faces, Detail with a decoded photo in the dial, the Lean
-tab, a Lean install, and an "Install on watch" attempt all rendered and returned
-without a single entry in the crash log. That emulator has no Wear OS app, so the
-install correctly reported *"Open the Wear OS app on this phone, then try again"*
-and logged the underlying `Wearable.API is not available` exception.
+## How it works
 
-## What this build does not do
-
-- **The watch side is verified on the wrist only for the paths that were walked.**
-  The face renders, the data layer delivers photo and settings, a settings-only
-  push is recognised, and the lane report comes back with its per-lane states.
-  The window and dial layouts and the wider complication type list have not been
-  walked on the wrist: they compile and are exercised from the phone side.
-- **Not Play-publishable as-is.** Google requires new watch face listings to be
-  Watch Face Format packages (XML only, no code), which cannot paint a user photo
-  before WFF v4 / Wear OS 6. This canvas face is for sideloading your own watch,
-  which is what the design targets.
-- **Folders are not watched in the background.** The auto-face preference is
-  stored and applied when you open the folder.
-- **Battery numbers are a model, not a measurement.** They come from the four
-  switches, calibrated to the design's 4.2% full-face figure.
-
-## Layout
-
+```mermaid
+flowchart LR
+    A["1. You pick a photo<br/>on your phone"] --> B["2. Keepsake crops and styles it<br/>for the round watch screen"]
+    B --> C["3. The phone sends the photo<br/>to the watch"]
+    C --> D["4. The watch draws your face<br/>and keeps it offline"]
 ```
-app/src/main/java/com/keepsake/
-  MainActivity.kt        activity, routes, app shell
-  data/                  models, JSON store, SAF folder reading, WearSync
-  data/PhotoFrame.kt     the dial photo: one crop, one matrix, any size
-  ui/                    screens, nav, design-system pieces
-  ui/WatchPreview.kt     the phone-side dial renderer
-app/src/debug/java/com/keepsake/debug/
-  PushFrameActivity.kt   exports the pushed frame + preview frame (debug only)
-wear/src/main/java/com/keepsake/wear/
-  KeepsakeWatchFaceService.kt   the face, its renderer and complication slots
-  FaceConfig.kt                 settings model + on-watch cache
-  KeepsakeDataListener.kt       receives photo + settings from the phone
+
+1. **Choose a photo.** Keepsake reads one folder that you approve. It does not need access to all your storage.
+2. **Design the face.** The phone crops the photo to a square, scales it to 384 × 384 pixels, applies your chosen colour effect, and compresses it under 92 KB so it fits the Wear OS data link.
+3. **Send it to the watch.** The phone sends the picture and your settings over the Wear OS Data Layer, using Bluetooth or Wi-Fi. The watch saves them in its own storage.
+4. **Wear it.** The watch draws the photo, time, date and your panels. It still works when your phone is away, because the saved copy lives on the watch.
+
+Your phone is the design studio. Your watch is the display. Live panels like steps, weather and battery come from apps on the watch itself.
+
+### Changing the live panels
+
+Wear OS remembers which app fills each position on the watch face. A new push from the phone can change the layout names and pins, but it cannot replace an app that is already bound to a position. To change one:
+
+1. Long-press the watch face.
+2. Tap **Edit watch face**.
+3. Tap the panel and choose an app.
+
+A **pinned** panel stays fixed to the app chosen on the phone. An unpinned panel can be changed on the watch at any time.
+
+### Lean mode
+
+Lean mode sends the switches you choose on the Lean tab:
+
+- Dim ambient screen, with the display off between glances.
+- Minute-resolution time, or a seconds ring/hand if you turn it off.
+- Reduced-colour photo, so the watch has less to draw.
+- Black ambient dial, so dark pixels stay off on OLED screens.
+
+Keepsake keeps your full design saved. Tap **Restore full face** to send it back.
+
+## See the showcase
+
+The repository includes a website in [`site/`](site/) that shows how a photo travels from phone to watch. It uses exported frames, a step-by-step simulator, the measured image numbers and the lane report states.
+
+**[Open the live showcase →](https://keepsake-wkrai9.freebuff.site/)**
+
+## Build from source
+
+You need JDK 17 or newer and Android SDK platform 34. The Gradle wrapper is included.
+
+```bash
+# Build debug APKs
+./gradlew :app:assembleDebug :wear:assembleDebug
+
+# Run phone unit tests
+./gradlew :app:testDebugUnitTest
+
+# Preview the showcase site
+cd site
+npm install
+npm run dev
 ```
+
+Release builds use a signing key kept outside this repository. See [docs/TECHNICAL.md](docs/TECHNICAL.md) for release signing, the full technical explanation, frame measurements, checks and known limits.
+
+GitHub Actions builds both release APKs on every push to `main`. The workflow is in [`.github/workflows/android.yml`](.github/workflows/android.yml).
+
+## Project layout
+
+| Folder | What is inside |
+| --- | --- |
+| [`app/`](app/) | Phone app in Kotlin and Jetpack Compose |
+| [`wear/`](wear/) | Wear OS watch face in Kotlin |
+| [`site/`](site/) | Vite + React showcase site and agent docs |
+| [`docs/`](docs/) | README banner and detailed technical notes |
+| [`.github/workflows/`](.github/workflows/) | Android CI workflow |
+
+## Good to know
+
+- **Sideload only.** The watch face is a canvas app, so it is not published on Google Play. Google Play requires Watch Face Format packages for new watch faces.
+- **Tested on real hardware.** The watch face and complication flows were checked on a Pixel Watch with Wear OS 5. Other watches may behave differently.
+- **Battery numbers are estimates.** The app models battery use from the Lean switches; it does not measure every watch.
+- **No automated test covers the photo renderer yet.** The debug exporter checks that the pushed frame matches the preview by rebuilding it.
 
 ## Licence
 
-MIT. The sample photography in screenshots is not part of this repository; the
-app reads whatever folder you point it at.
+MIT. See the licence note in [docs/TECHNICAL.md](docs/TECHNICAL.md#licence). Sample photography is not part of this repository; the app reads whatever folder you choose.
