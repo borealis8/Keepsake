@@ -193,8 +193,9 @@ the version inside each APK and removes older keepsake files from `public/`.
   the watch. New faces start with Steps and Battery. A face saved before 1.0
   with the old default lanes (Steps, Battery, Date) loads with Steps and Battery
   only; any other saved lane arrangement is kept.
-- Lean: black ambient screen, minute updates and no seconds ring, with the full
-  design kept for one-tap restore.
+- Lean: installs the switches chosen on the Lean tab (dim ambient, minute
+  updates, reduced colour and black ambient), with the full design kept for
+  one-tap restore. Seconds use the chosen ring or hand when minute updates are off.
 - Privacy: Android backup is off, so face records and private image caches stay
   out of backups. The watch copy, including the previous copy, can be deleted
   from the phone and the watch confirms it. The watch receives a cropped WebP

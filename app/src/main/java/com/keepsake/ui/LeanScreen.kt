@@ -187,7 +187,7 @@ fun LeanScreen(
             Spacer(Modifier.height(8.dp))
             ToggleRow(
                 title = "Minute-resolution time",
-                subtitle = "On: hands tick once a minute, no seconds ring. Off: a seconds ring around the dial",
+                subtitle = "On: hands tick once a minute. Off: seconds ring or hand, as chosen in Design.",
                 checked = lean.minuteHands,
                 onCheckedChange = { onUpdate(face.copy(lean = lean.copy(minuteHands = it))) },
                 delta = "−0.5%",
@@ -296,7 +296,7 @@ fun LeanScreen(
                     "Lean mode is selected for this face. Install sends it to the watch; " +
                         "your full design is kept for one-tap restore."
                 } else {
-                    "Black ambient, minute updates, no seconds ring. Your full design is kept for one-tap restore."
+                    "Lean sends the switches above to the watch. Your full design is kept for one-tap restore."
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = if (statusText == null) Ink.Muted else Ink.Battery,

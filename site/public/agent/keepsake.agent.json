@@ -6,19 +6,19 @@
     "platforms": ["Android 10+ (phone)", "Wear OS 5.x (Pixel Watch LTE, 384 px dial)"],
     "apk": {
       "file": "keepsake-1.0.0.apk",
-      "bytes": 2364945,
-      "sha256": "52c5238db767ac9a607a89c39b22b081841f5896e8aacabab6aa2b484756c2cd"
+      "bytes": 2364345,
+      "sha256": "82d3208e4fe39afbbebfb77fe28610b0d7927084bafd00bdeef089b5ff08f349"
     },
     "wearApk": {
       "file": "keepsake-wear-1.0.0.apk",
-      "bytes": 1883519,
-      "sha256": "32761f4436d2e3d2c728e29905512784e780199d763513ed0bf2de6e1e7a4492"
+      "bytes": 1882587,
+      "sha256": "fa3c2ef2c0eb62dad47b2169edde966e4038d71be8bb93dbfce4731364bec640"
     },
     "setup": [
       "Install keepsake-wear-1.0.0.apk on the watch first, and open it once, so the data layer has a node to send to. The phone pushes to the watch app, so the watch has to be there before the phone can send.",
       "Install keepsake-1.0.0.apk on the phone, allowing installs from the browser or the Files app.",
       "Grant one photo folder on the phone (SAF, read-only, no storage permission).",
-      "Compose a face on the phone, tap Install on watch on its detail screen, then pick Keepsake in the watch's own face gallery."
+      "Compose a face on the phone, tap Install on watch on its detail screen, then pick Keepsake in the watch's own face gallery. Long-press the dial, tap Edit watch face, and pick an app for each lane that needs one."
     ],
     "package": "com.keepsake",
     "debugPackageActivity": "com.keepsake.debug.PushFrameActivity"

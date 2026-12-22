@@ -45,7 +45,7 @@ class FaceEditorActivity : ComponentActivity() {
             gravity = Gravity.CENTER_HORIZONTAL
         }
         val title = TextView(this).apply {
-            text = "Edit Keepsake"
+            text = getString(R.string.watch_face_editor)
             setTextColor(Color.WHITE)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
             gravity = Gravity.CENTER
@@ -64,39 +64,33 @@ class FaceEditorActivity : ComponentActivity() {
         val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         laneNames.forEachIndexed { index, name ->
             if (name.isBlank()) return@forEachIndexed
-            val pinned = LaneRouting.route(name).provider != null && faceConfig.pinned(index)
+            val pinned = faceConfig.pinnedLane(index)
             if (pinned) pinnedLanes.add(index)
-            val row = Button(this).apply {
-                isAllCaps = false
-                textSize = 12f
-                gravity = Gravity.CENTER
-                setTextColor(if (pinned) 0xFF8A8580.toInt() else Color.WHITE)
-                background = pill(if (pinned) 0xFF202020.toInt() else 0xFF2C2926.toInt())
-                isEnabled = !pinned
+            val row = pillButton(
+                label = if (pinned) "$name · pinned" else "$name · not chosen",
+                ink = if (pinned) 0xFF8A8580.toInt() else Color.WHITE,
+                fill = if (pinned) 0xFF202020.toInt() else 0xFF2C2926.toInt(),
+            ).apply {
                 layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT,
                 ).apply { bottomMargin = dp(4) }
-                minimumHeight = dp(34)
-                setPadding(dp(6), 0, dp(6), 0)
-                text = if (pinned) "$name · pinned" else "$name · not chosen"
+                // Enabled once the editor session is ready.
+                isEnabled = false
                 setOnClickListener { choose(index) }
             }
             rows[index] = row
             list.addView(row)
         }
-        val done = Button(this).apply {
-            text = "Done"
-            isAllCaps = false
-            textSize = 12f
-            gravity = Gravity.CENTER
-            setTextColor(Color.BLACK)
-            background = pill(0xFFE9B98A.toInt())
+        val done = pillButton(
+            label = "Done",
+            ink = Color.BLACK,
+            fill = 0xFFE9B98A.toInt(),
+        ).apply {
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
             ).apply { topMargin = dp(2) }
-            minimumHeight = dp(34)
             setOnClickListener { finish() }
         }
         list.addView(done)
@@ -121,6 +115,7 @@ class FaceEditorActivity : ComponentActivity() {
                 val active = EditorSession.createOnWatchEditorSession(this@FaceEditorActivity)
                 active.commitChangesOnClose = true
                 session = active
+                setRowsEnabled(true)
                 launch {
                     active.complicationsDataSourceInfo.collect { info ->
                         info.forEach { (slotId, source) ->
@@ -164,6 +159,18 @@ class FaceEditorActivity : ComponentActivity() {
             row.isEnabled = enabled && index !in pinnedLanes
         }
     }
+
+    private fun pillButton(label: String, ink: Int, fill: Int): Button =
+        Button(this).apply {
+            text = label
+            isAllCaps = false
+            textSize = 12f
+            gravity = Gravity.CENTER
+            setTextColor(ink)
+            background = pill(fill)
+            minimumHeight = dp(34)
+            setPadding(dp(6), 0, dp(6), 0)
+        }
 
     private fun pill(color: Int) = GradientDrawable().apply {
         setColor(color)

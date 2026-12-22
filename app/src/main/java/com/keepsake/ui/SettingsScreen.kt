@@ -134,8 +134,7 @@ fun SettingsScreen(
                     "Reliable transfer: the edit queues while the watch is away or does not confirm, " +
                         "can be retried with Retry, and shows Saved on watch only after the watch confirms.",
                     "Privacy: the watch copy can be deleted from the phone, and the watch confirms it.",
-                    "Lean keeps a black ambient screen, minute updates and no seconds ring; the full face " +
-                        "stays one tap away.",
+                    "Lean sends the switches chosen on its tab; the full face stays one tap away.",
                     "Accessibility: larger touch targets, TalkBack labels and buttons that replace dragging.",
                     "Manual crop export: a 384 px JPEG for a compatible system photo face.",
                 ).forEach { line ->

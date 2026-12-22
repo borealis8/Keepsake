@@ -11,7 +11,6 @@ import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
-import android.util.Log
 import android.view.SurfaceHolder
 import androidx.wear.watchface.CanvasComplicationFactory
 import androidx.wear.watchface.CanvasType
@@ -25,7 +24,6 @@ import androidx.wear.watchface.WatchFaceType
 import androidx.wear.watchface.WatchState
 import androidx.wear.watchface.complications.ComplicationSlotBounds
 import androidx.wear.watchface.complications.DefaultComplicationDataSourcePolicy
-import androidx.wear.watchface.complications.SystemDataSources
 import androidx.wear.watchface.complications.data.ComplicationData
 import androidx.wear.watchface.complications.data.ComplicationType
 import androidx.wear.watchface.complications.data.ShortTextComplicationData
@@ -179,15 +177,6 @@ class KeepsakeWatchFaceService : WatchFaceService() {
 /** Ink for ambient mode, dim enough to leave the black dial alone. */
 private val AMBIENT_INK = 0xFF96918A.toInt()
 
-/**
- * Whether this lane is pinned to an app: the wearer's per-lane choice, made on the
- * phone. Only a filled position with an app behind it can be fixed to one.
- */
-private fun FaceConfig.pinnedLane(index: Int): Boolean {
-    val name = complications.getOrNull(index)?.takeIf { it.isNotBlank() } ?: return false
-    return LaneRouting.route(name).provider != null && pinned(index)
-}
-
 /** The lane a slot fills, or -1 for a position the design leaves empty. */
 private fun laneOf(config: FaceConfig, id: Int): Int {
     val index = config.laneIndex(id)
@@ -311,8 +300,6 @@ private class PhotoFaceRenderer(
     private val hubPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
     }
-
-
 
     /**
      * The dim over the photo in interactive mode, sized to the ground under the
@@ -490,16 +477,6 @@ private class PhotoFaceRenderer(
     }
 
     /**
-     * A lane the system has no data for: unbound, unconfigured, told to show
-     * nothing — or a text lane whose provider answers with no text at all, which
-     * is what a World clock does until it has a city. Without the last case the
-     * lane draws an invisible widget and the dial looks broken.
-     *
-     * A lone dash counts as no text: the weather provider answers an unconfigured
-     * lane with a warning icon and an em dash, which on the dial reads as a fault
-     * rather than a lane the wearer can fill.
-     */
-    /**
      * Why a lane is empty, said in one word for the phone: a lane waiting for a
      * source, one whose source needs a permission, and one whose source is bound
      * but has nothing to say are three different things a wearer fixes three
@@ -512,6 +489,16 @@ private class PhotoFaceRenderer(
         else -> STATE_LIVE
     }
 
+    /**
+     * A lane the system has no data for: unbound, unconfigured, told to show
+     * nothing — or a text lane whose provider answers with no text at all, which
+     * is what a World clock does until it has a city. Without the last case the
+     * lane draws an invisible widget and the dial looks broken.
+     *
+     * A lone dash counts as no text: the weather provider answers an unconfigured
+     * lane with a warning icon and an em dash, which on the dial reads as a fault
+     * rather than a lane the wearer can fill.
+     */
     private fun ComplicationData.showsNothing(now: Instant): Boolean =
         type == ComplicationType.EMPTY ||
             type == ComplicationType.NO_DATA ||
@@ -602,7 +589,6 @@ private class PhotoFaceRenderer(
             configStamp = stamp
             seenGeneration = FaceRefresh.generation()
             config = FaceCache.readConfig(context)
-            syncSlotPolicies(config)
             // The frame rate used to be fixed for the life of the face, so a move
             // between minute and second resolution, or between a ring and a hand,
             // needed a restart to take effect — and the restart is what froze the
@@ -616,44 +602,6 @@ private class PhotoFaceRenderer(
             }
         }
         return config
-    }
-
-    /** The lane names last sent to the slot manager as default policies. */
-    private var policySignature = ""
-
-    /**
-     * A phone push can add or rename lanes while this face is running. Update the
-     * host's recorded defaults so the current name is used the next time a slot is
-     * seeded. Wear OS keeps an existing binding, so a lane added to a running face
-     * gets its binding when the wearer picks it in the watch face editor.
-     */
-    private fun syncSlotPolicies(config: FaceConfig) {
-        val signature = slotBounds.indices.joinToString("|") {
-            config.complications.getOrNull(it).orEmpty()
-        }
-        if (signature == policySignature) return
-        policySignature = signature
-        var changed = false
-        slots.complicationSlots.forEach { (id, slot) ->
-            val index = config.laneIndex(id)
-            val policy = if (index in slotBounds.indices) {
-                config.complications.getOrNull(index)?.takeIf { it.isNotBlank() }
-                    ?.let { LaneRouting.route(it).policy }
-                    ?: DefaultComplicationDataSourcePolicy()
-            } else {
-                DefaultComplicationDataSourcePolicy()
-            }
-            if (slot.defaultDataSourcePolicy == policy) return@forEach
-            runCatching {
-                ComplicationSlotCompat.setDefaultPolicy(slot, policy)
-                changed = true
-            }.onFailure { Log.w("KeepsakeSync", "Slot $id policy not updated", it) }
-        }
-        if (!changed) return
-        runCatching {
-            ComplicationSlotCompat.publishComplications(slots)
-            Log.i("KeepsakeSync", "Slot defaults updated")
-        }.onFailure { Log.w("KeepsakeSync", "Slot defaults not published", it) }
     }
 
     override fun render(

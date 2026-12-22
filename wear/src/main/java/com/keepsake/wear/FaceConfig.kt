@@ -41,6 +41,12 @@ data class FaceConfig(
     /** Whether the lane at [index] was pinned on the phone; false when unknown. */
     fun pinned(index: Int): Boolean = pins.getOrElse(index) { false }
 
+    /** Whether the lane at [index] is a filled app lane pinned to its app. */
+    fun pinnedLane(index: Int): Boolean {
+        val name = complications.getOrNull(index)?.takeIf { it.isNotBlank() } ?: return false
+        return LaneRouting.route(name).provider != null && pinned(index)
+    }
+
     /**
      * The slot id for a dial position.
      *

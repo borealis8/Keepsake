@@ -65,10 +65,10 @@ to the old slot id, and giving the position a fresh id instead is worse — a sl
 id the system has not seen is never seeded from its default source, not even
 when the face is chosen again, so the lane comes up empty and the app is gone.
 That revision experiment was built and reverted. The only lever is the wearer's
-own pick: tap that lane on the wrist and choose the app. The phone's Complications
-list moves lanes with the up and down arrows; that changes the order and the
-names in the next push, and the report says when a position still answers with
-another app.
+own pick: open Edit watch face on the watch, tap that lane and choose the app.
+The phone's Complications list moves lanes with the up and down arrows; that
+changes the order and the names in the next push, and the report says when a
+position still answers with another app.
 
 When that happens the dial leaves the lane blank instead of drawing the app a
 second time: the report says `state: other-app`, the lane counts as not live, and
@@ -81,10 +81,9 @@ SHORT_TEXT, and a default type a provider does not declare is never seeded.
 
 A face saved before this id range landed has none of those ids, so its lanes
 come up blank as soon as the watch app is updated. That is the update, not a
-fault: apply the face again from the picker and the lanes arrive with their apps.
-Nothing else clears it, and re-sending from the phone does not. This is the one
-case where applying the face again does bind lanes, because the ids themselves
-changed; a rename alone does not.
+fault: open Edit watch face on the watch and pick each lane's app. Applying the
+face again from the picker and re-sending from the phone did not seed those
+bindings in testing.
 
 Pinning is still per lane and off by default. Pin a lane in the face's
 Complications list and it is built with `setFixedComplicationDataSource(true)`:
@@ -98,9 +97,9 @@ Fix, in order:
    lane names, and `pinned` says whether that is a fault or the wearer's choice.
    A pinned lane with an empty `source` never took its pin; that is a state of
    needs-source or no-data, not a mismatch.
-2. Tap that lane on the watch and choose the app the name asks for. Do not
-   promise that re-applying the face or re-sending from the phone will change it:
-   measured on hardware, neither does.
+2. Open Edit watch face on the watch, tap that lane and choose the app the name
+   asks for. Do not promise that re-applying the face or re-sending from the phone
+   will change it: measured on hardware, neither does.
 3. If a pinned lane is still empty, the app is missing on the watch or is
    denying a permission — never a phone-side setting. Unpin it if you would
    rather choose the source on the wrist.

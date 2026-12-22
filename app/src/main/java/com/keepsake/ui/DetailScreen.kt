@@ -1100,7 +1100,7 @@ private fun WatchTab(
             Text(
                 "Install crops and treats this photo, then pushes it over the Wearable Data Layer to the " +
                     "Keepsake watch face. The seven complication lanes there are filled from the watch's own picker. " +
-                    "Live keeps the full design; Lean keeps a black ambient dial, minute updates and no seconds ring.",
+                    "Live keeps the full design; Lean sends the switches chosen on the Lean tab.",
                 style = MaterialTheme.typography.bodySmall,
                 color = Ink.Muted,
             )

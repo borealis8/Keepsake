@@ -30,7 +30,8 @@ Rules that keep answers honest:
   needs-source.
 - other-app is a live answer in a lane whose name asks for something else. The
   dial leaves that lane blank and counts it as not live, because drawing it would
-  put the same app on the dial twice; the fix is one tap on the wrist.
+  put the same app on the dial twice; the fix is one pick for that lane in the
+  watch's editor (Edit watch face).
 - Gemini, Weather and MediaControls name an app's provider and a type that
   provider declares, and Wear OS owns that binding. The slot ids are the dial's
   positions (500 + index): Wear OS enumerates a face's slots once, when the face
@@ -45,9 +46,10 @@ Rules that keep answers honest:
   which app is answering. Pinning is per lane and off by default: pin a lane on
   the phone and it is built with setFixedComplicationDataSource, so the wrist
   cannot repoint it. Unpinned, the name only seeds the slot and the wrist may
-  replace it. A face saved before this id range landed shows blank lanes until it
-  is applied again from the watch face picker; that is expected, not a fault to
-  diagnose.
+  replace it. A face saved before this id range landed shows blank lanes until
+  each lane is picked in the watch face editor (Edit watch face); applying the
+  face again did not seed unbound lanes in testing. That is expected, not a fault
+  to diagnose.
 - Weather's location grant belongs to the weather app, not to Keepsake, and
   Keepsake's own complication-data grant is a second, separate grant that a
   sideload can lose. The weather lane has no fallback: a lane with no weather app reports no-data

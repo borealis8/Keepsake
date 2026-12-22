@@ -130,7 +130,8 @@ export default function App() {
               <li>Grant one photo folder on the phone (SAF, read-only, no storage permission).</li>
               <li>
                 Compose a face and tap <em>Install on watch</em> on its detail screen, then pick
-                Keepsake in the watch's own face gallery.
+                Keepsake in the watch's own face gallery. Long-press the dial, tap{" "}
+                <strong>Edit watch face</strong>, and pick an app for each lane that needs one.
               </li>
             </ol>
             <aside className="slot-note">

@@ -160,7 +160,7 @@ data class LeanConfig(
 
         /**
          * The Lean look the 1.0 release uses: black ambient dial, minute
-         * updates and no seconds ring. The full-time switches stay as chosen.
+         * updates and no seconds hand or ring. The full-time switches stay as chosen.
          */
         val Lean = LeanConfig(dimAmbient = true, minuteHands = true, sixteenColour = true, flatAmbient = true)
         val Sunrise = LeanConfig(dimAmbient = true, minuteHands = false, sixteenColour = false)
