@@ -104,9 +104,7 @@ Keepsake keeps your full design saved. Tap **Restore full face** to send it back
 
 ## See the showcase
 
-The repository includes a website in [`site/`](site/) that shows how a photo travels from phone to watch. It uses exported frames, a step-by-step simulator, the measured image numbers and the lane report states.
-
-**[Open the live showcase →](https://keepsake-wkrai9.freebuff.site/)**
+The repository includes a website in [`site/`](site/) that shows how a photo travels from phone to watch. It uses exported frames, a step-by-step simulator, the measured image numbers and the lane report states. Preview it locally with the steps under [Build from source](#build-from-source).
 
 ## Build from source
 
