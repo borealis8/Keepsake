@@ -17,7 +17,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
@@ -180,6 +179,9 @@ object WearSync {
     /** Long enough for a face that restarted itself to draw once and report. */
     private const val REPORT_WAIT_MS = 6_000L
 
+    /** Reading a data item is a local replica check, not a watch wake-up. */
+    private const val READ_WAIT_MS = 2_000L
+
     @Volatile
     private var lastRevision = 0L
 
@@ -256,13 +258,16 @@ object WearSync {
         val sendPhoto = heldHash != payload.photoHash
 
         val request = requestFor(payload, sendPhoto)
-        runCatching {
-            Wearable.getDataClient(context)
-                .putDataItem(request.asPutDataRequest().setUrgent())
-                .await()
-        }.onFailure {
-            return@withContext SyncResult.Failed(it.message ?: "Could not reach the watch")
+        val put = try {
+            boundedWatchCall(IN_FLIGHT_WAIT_MS) {
+                Wearable.getDataClient(context)
+                    .putDataItem(request.asPutDataRequest().setUrgent())
+                    .await()
+            }
+        } catch (error: Exception) {
+            return@withContext SyncResult.Failed(error.message ?: "Could not reach the watch")
         }
+        if (put == null) return@withContext SyncResult.Failed(WATCH_TIMEOUT_MESSAGE)
 
         val ack = awaitAck(context, payload.revision)
             ?: return@withContext SyncResult.NoConfirmation(
@@ -338,11 +343,14 @@ object WearSync {
                 setUrgent()
                 dataMap.putLong("revision", revision)
             }
-            runCatching {
-                Wearable.getDataClient(context).putDataItem(request.asPutDataRequest().setUrgent()).await()
-            }.onFailure {
-                return@withContext DeleteResult.Failed(it.message ?: "Could not reach the watch")
+            val deleted = try {
+                boundedWatchCall(IN_FLIGHT_WAIT_MS) {
+                    Wearable.getDataClient(context).putDataItem(request.asPutDataRequest().setUrgent()).await()
+                }
+            } catch (error: Exception) {
+                return@withContext DeleteResult.Failed(error.message ?: "Could not reach the watch")
             }
+            if (deleted == null) return@withContext DeleteResult.Failed(WATCH_TIMEOUT_MESSAGE)
             val ack = awaitAck(context, revision)
                 ?: return@withContext DeleteResult.NoConfirmation(watchName, revision)
             if (!ack.deleted) {
@@ -406,7 +414,9 @@ object WearSync {
     }
 
     private suspend fun readAck(context: Context): WatchAck? {
-        val items = runCatching { Wearable.getDataClient(context).dataItems.await() }.getOrNull() ?: return null
+        val items = runCatching {
+            boundedWatchCall(READ_WAIT_MS) { Wearable.getDataClient(context).dataItems.await() }
+        }.getOrNull() ?: return null
         try {
             val item = items.firstOrNull { it.uri.path == PATH_ACK } ?: return null
             val map = DataMapItem.fromDataItem(item).dataMap
@@ -446,7 +456,7 @@ object WearSync {
     /** The last report the face published, or null if it has never published one. */
     private suspend fun publishedReport(context: Context): WatchReport? {
         val items = runCatching {
-            Wearable.getDataClient(context).dataItems.await()
+            boundedWatchCall(READ_WAIT_MS) { Wearable.getDataClient(context).dataItems.await() }
         }.getOrNull() ?: return null
         try {
             val item = items.firstOrNull { it.uri.path == PATH_REPORT }
@@ -475,7 +485,9 @@ object WearSync {
      * node that cannot draw it wasted the transfer and reported success.
      */
     private suspend fun watchNode(context: Context): Node? {
-        val nodes = Wearable.getNodeClient(context).connectedNodes.await()
+        val nodes = boundedWatchCall(QUERY_WAIT_MS) {
+            Wearable.getNodeClient(context).connectedNodes.await()
+        } ?: return null
         return nodes.firstOrNull { it.isNearby } ?: nodes.firstOrNull()
     }
 
@@ -497,8 +509,10 @@ object WearSync {
         }
         messages.addListener(listener)
         return try {
-            messages.sendMessage(nodeId, path, ByteArray(0)).await()
-            withTimeoutOrNull(timeoutMs) { answer.await() }
+            boundedWatchCall(timeoutMs) {
+                messages.sendMessage(nodeId, path, ByteArray(0)).await()
+            } ?: return null
+            boundedWatchCall(timeoutMs) { answer.await() }
         } catch (error: Exception) {
             Log.w(TAG, "No answer to $path", error)
             null

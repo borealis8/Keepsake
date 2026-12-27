@@ -10,6 +10,7 @@ import com.keepsake.data.TransferStore
 import com.keepsake.data.WatchReport
 import com.keepsake.data.WearSync
 import com.keepsake.data.observeTransfer
+import com.keepsake.data.sendWithDeadline
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -19,7 +20,7 @@ sealed interface TransferOutcome {
     data class Confirmed(val saved: SyncResult.Saved) : TransferOutcome
 
     /** The edit is stored in the pending slot and can be retried or cancelled. */
-    data class Queued(val message: String) : TransferOutcome
+    data class Queued(val revision: Long, val message: String) : TransferOutcome
 
     /** The send failed and nothing is queued. */
     data class Failed(val message: String) : TransferOutcome
@@ -106,7 +107,7 @@ private suspend fun sendPrepared(
         payload.revision,
     )
     val started = System.currentTimeMillis()
-    val result = WearSync.send(context, payload)
+    val result = sendWithDeadline { WearSync.send(context, payload) }
     val elapsed = System.currentTimeMillis() - started
     val signal = when (result) {
         is SyncResult.Saved -> if (elapsed >= 5_000L) TransferSignal.SlowConfirm else TransferSignal.Healthy
@@ -144,6 +145,7 @@ private suspend fun sendPrepared(
                 payload.revision,
             )
             TransferOutcome.Queued(
+                payload.revision,
                 "Sent to ${result.watchName}, but no confirmation came back yet. " +
                     "Keepsake will retry when the watch is reachable; you can also tap Retry.",
             )
@@ -153,6 +155,7 @@ private suspend fun sendPrepared(
             transfers.queuePayload(faceId, faceName, fallbackWatch, payload)
             transfers.log("queued", "No watch connected; kept queued for automatic retry", faceName, payload.revision)
             TransferOutcome.Queued(
+                payload.revision,
                 "No watch connected. Your edit is queued and Keepsake will retry automatically " +
                     "when the watch is reachable.",
             )
@@ -174,6 +177,7 @@ private suspend fun sendPrepared(
                 transfers.queuePayload(faceId, faceName, fallbackWatch, payload)
                 transfers.log("queued", "Companion missing: ${result.message}", faceName, payload.revision)
                 TransferOutcome.Queued(
+                    payload.revision,
                     "The watch app did not answer. Install or open Keepsake on the watch; " +
                         "your edit is queued and Keepsake will retry when the watch is reachable.",
                 )
@@ -183,6 +187,7 @@ private suspend fun sendPrepared(
                 transfers.queuePayload(faceId, faceName, fallbackWatch, payload)
                 transfers.log("queued", "Send failed: ${result.message}", faceName, payload.revision)
                 TransferOutcome.Queued(
+                    payload.revision,
                     "Not sent — ${result.message}. Your edit is queued; Keepsake will retry, " +
                         "or tap Retry or Cancel.",
                 )

@@ -140,6 +140,9 @@ fun DetailScreen(
     }
 
     FollowWatchReport(context, face.id, receipt, transfers) { report = it }
+    LaunchedEffect(face.id, pending?.revision, receipt?.faceId, receipt?.revision, receipt?.deletedAt) {
+        transferStatus.syncQueue(face.id, pending?.revision, receipt)
+    }
 
     fun install() {
         if (sending) return
@@ -155,7 +158,7 @@ fun DetailScreen(
                     delay(1_200)
                     report = refreshReportAfterSave(context, transfers, outcome.saved, report)
                 }
-                is TransferOutcome.Queued -> transferStatus.showMessage(outcome.message)
+                is TransferOutcome.Queued -> transferStatus.showQueued(face.id, outcome.revision, outcome.message)
                 is TransferOutcome.Failed -> transferStatus.showMessage(outcome.message)
                 TransferOutcome.NoPhoto ->
                     transferStatus.showMessage("Could not read that photo — reconnect the folder if it moved.")
@@ -377,7 +380,7 @@ fun DetailScreen(
                                     transferStatus.showConfirmed(outcome.saved)
                                     report = refreshReportAfterSave(context, transfers, outcome.saved, report)
                                 }
-                                is TransferOutcome.Queued -> transferStatus.showMessage(outcome.message)
+                                is TransferOutcome.Queued -> transferStatus.showQueued(face.id, outcome.revision, outcome.message)
                                 is TransferOutcome.Failed -> transferStatus.showMessage(outcome.message)
                                 TransferOutcome.NoPhoto -> transferStatus.showMessage(
                                     "The queued photo could not be read; the queued edit was removed. Install again.",

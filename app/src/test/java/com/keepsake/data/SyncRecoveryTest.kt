@@ -1,5 +1,7 @@
 package com.keepsake.data
 
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -9,6 +11,39 @@ import org.junit.Test
 
 /** Pure rules behind automatic resume, revision safety and adaptive photo quality. */
 class SyncRecoveryTest {
+
+    @Test
+    fun inFlightCallTimesOutInsteadOfHanging() = runBlocking {
+        val started = System.currentTimeMillis()
+        val result = boundedWatchCall(80L) {
+            delay(5_000L)
+            "late"
+        }
+        assertNull(result)
+        assertTrue(System.currentTimeMillis() - started < 2_000L)
+    }
+
+    @Test
+    fun timedOutSendBecomesFailureThatCanQueue() = runBlocking {
+        val result = sendWithDeadline(80L) {
+            delay(5_000L)
+            sent()
+        }
+        assertTrue(result is SyncResult.Failed)
+    }
+
+    @Test
+    fun fastSendStillReturnsSaved() = runBlocking {
+        assertEquals(sent(), sendWithDeadline(1_000L) { sent() })
+    }
+
+    private fun sent() = SyncResult.Saved(
+        watchName = "Google Pixel Watch",
+        revision = 100L,
+        bytes = 42_000,
+        photoSent = true,
+        active = true,
+    )
 
     @Test
     fun autoResumeBacksOffThenStops() {

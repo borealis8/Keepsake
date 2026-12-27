@@ -1,5 +1,27 @@
 package com.keepsake.data
 
+import kotlinx.coroutines.withTimeoutOrNull
+
+/**
+ * Hard ceilings for one watch call and one whole send attempt. A data-layer
+ * call can stay pending forever when Google Play services stops mid-call; the
+ * edit must be queued instead of leaving the screen on "Sending…".
+ */
+const val IN_FLIGHT_WAIT_MS = 5_000L
+const val SEND_ATTEMPT_TIMEOUT_MS = 15_000L
+const val WATCH_TIMEOUT_MESSAGE = "Timed out sending to the watch"
+
+/** Runs [block] with a hard ceiling; null means the call timed out. */
+suspend fun <T> boundedWatchCall(timeoutMs: Long, block: suspend () -> T): T? =
+    withTimeoutOrNull(timeoutMs) { block() }
+
+/** One send attempt cannot hold the queue; a timeout returns a queueable failure. */
+suspend fun sendWithDeadline(
+    timeoutMs: Long = SEND_ATTEMPT_TIMEOUT_MS,
+    block: suspend () -> SyncResult,
+): SyncResult = boundedWatchCall(timeoutMs, block)
+    ?: SyncResult.Failed(WATCH_TIMEOUT_MESSAGE)
+
 /**
  * How long to wait before an automatic resume attempt. The phone tries once
  * straight away, then at 3 s, 12 s and 30 s, and stops. No continuous polling.
