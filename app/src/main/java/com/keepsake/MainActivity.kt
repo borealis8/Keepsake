@@ -27,6 +27,7 @@ import com.keepsake.data.FaceStore
 import com.keepsake.data.PhotoRef
 import com.keepsake.data.Photos
 import com.keepsake.data.TransferStore
+import com.keepsake.ui.AutoResumeTransfers
 import com.keepsake.ui.ComposeScreen
 import com.keepsake.ui.DetailScreen
 import com.keepsake.ui.FacesScreen
@@ -62,6 +63,7 @@ sealed interface Route {
 fun KeepsakeApp(store: FaceStore) {
     val context = LocalContext.current
     val transfers = remember { TransferStore(context) }
+    AutoResumeTransfers(context, transfers)
     var route by remember { mutableStateOf<Route>(Route.Faces) }
 
     val folderPicker = rememberLauncherForActivityResult(

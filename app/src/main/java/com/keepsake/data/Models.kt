@@ -226,6 +226,12 @@ data class Face(
      * full design here so one tap restores it without rebuilding the face.
      */
     val fullLean: LeanConfig? = null,
+    /**
+     * Opt-in low-battery Lean. The watch draws a temporary Lean copy at 20% or
+     * lower and returns to this design when charging; this saved face is never
+     * rewritten by the watch.
+     */
+    val autoLeanLowBattery: Boolean = false,
 ) {
     /** The filled lanes, in dial order. */
     val complications: List<Complication> get() = lanes.filterNotNull()

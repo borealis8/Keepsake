@@ -16,7 +16,7 @@ android {
         applicationId = "com.keepsake"
         minSdk = 30
         targetSdk = 34
-        versionCode = 3
+        versionCode = 4
         versionName = rootProject.extra["keepsakeVersion"] as String
         vectorDrawables { useSupportLibrary = true }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

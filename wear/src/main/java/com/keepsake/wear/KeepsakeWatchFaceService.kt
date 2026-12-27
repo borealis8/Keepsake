@@ -2,6 +2,8 @@ package com.keepsake.wear
 
 import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
@@ -11,6 +13,7 @@ import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
+import android.os.BatteryManager
 import android.view.SurfaceHolder
 import androidx.wear.watchface.CanvasComplicationFactory
 import androidx.wear.watchface.CanvasType
@@ -52,6 +55,13 @@ import kotlin.math.sin
 @Suppress("DEPRECATION")
 class KeepsakeWatchFaceService : WatchFaceService() {
 
+    override fun onCreate() {
+        // A save interrupted by a restart leaves a journal; restore the last
+        // usable face before Wear OS builds slots from the config.
+        FaceCache.recoverIfNeeded(this)
+        super.onCreate()
+    }
+
     /**
      * One slot per lane in [slotBounds], so the face asks for as many as it draws.
      * Each lane's default source comes from the pushed config, with a system
@@ -61,6 +71,7 @@ class KeepsakeWatchFaceService : WatchFaceService() {
     override fun createComplicationSlotsManager(
         currentUserStyleRepository: CurrentUserStyleRepository,
     ): ComplicationSlotsManager {
+        FaceCache.recoverIfNeeded(this)
         val config = FaceCache.readConfig(this)
         // Every dial position gets its slot here, whether or not the current face
         // names a lane for it. Wear OS enumerates a face's slots once, when the
@@ -120,6 +131,7 @@ class KeepsakeWatchFaceService : WatchFaceService() {
         complicationSlotsManager: ComplicationSlotsManager,
         currentUserStyleRepository: CurrentUserStyleRepository,
     ): WatchFace {
+        FaceCache.recoverIfNeeded(this)
         val config = FaceCache.readConfig(this)
         val renderer = PhotoFaceRenderer(
             surfaceHolder,
@@ -263,6 +275,16 @@ private class PhotoFaceRenderer(
     private var configStamp = configFile.lastModified()
     private var appliedInterval = frameIntervalFor(initialConfig)
     private var seenGeneration = FaceRefresh.generation()
+
+    /** Opt-in low-battery Lean state for this drawing pass (never written to disk). */
+    private var autoLeanActive = false
+    private var lastBatteryCheck = 0L
+    private var batteryPercent: Int? = null
+    private var batteryCharging = false
+
+    /** Cached brightness behind the clock/date, recomputed when clockY or the photo changes. */
+    private var clockToneY = -1f
+    private var clockToneValue = 0f
 
     private val timePaint = Paint().apply {
         isAntiAlias = true
@@ -415,32 +437,49 @@ private class PhotoFaceRenderer(
             }
             if (previous !== photo) previous?.recycle()
             photoTone = photo?.let(::laneTone) ?: 0f
+            clockToneY = -1f
+            clockToneValue = 0f
         }
         return photo
     }
 
     /**
-     * The brightness of the ground under the lanes, 0-255 grey, whatever the rest
-     * of the frame does. The dial is a centred crop of the photo, so each lane
-     * maps onto a rectangle of the photo's own pixels; those pixels go into a
-     * 256-bin histogram and the tone is the mean of the brightest quarter of a
-     * percent. That slice is a sun small enough to sit behind a digit, while a
-     * star is a pixel or two and never fills it, and averaging it keeps the tone
-     * steady when a pixel or two of decode differs. Read once per photo load, so
-     * a redraw costs nothing.
+     * The brightness of the ground under the lanes, 0-255 grey. The dial is a
+     * centred crop, so each rectangle maps onto the photo's own pixels; those
+     * pixels go into a 256-bin histogram and the tone is the mean of the
+     * brightest quarter of a percent. Read once per photo load.
      */
-    private fun laneTone(bitmap: Bitmap): Float {
+    private fun laneTone(bitmap: Bitmap): Float =
+        regionTone(bitmap, slotBounds.map { floatArrayOf(it.left, it.top, it.right, it.bottom) })
+
+    /** The same measurement for the ground behind the clock and date. */
+    private fun clockTone(bitmap: Bitmap, clockY: Float): Float {
+        if (clockToneY == clockY) return clockToneValue
+        val baseline = 0.5f + 0.5f * clockY
+        val dateCenter = 0.5f + 0.5f * (clockY - 0.58f)
+        clockToneY = clockY
+        clockToneValue = regionTone(
+            bitmap,
+            listOf(
+                floatArrayOf(0.22f, baseline - 0.27f, 0.78f, baseline + 0.03f),
+                floatArrayOf(0.30f, dateCenter - 0.04f, 0.70f, dateCenter + 0.04f),
+            ),
+        )
+        return clockToneValue
+    }
+
+    private fun regionTone(bitmap: Bitmap, regions: List<FloatArray>): Float {
         val across = max(1f, bitmap.width / bitmap.height.toFloat())
         val down = max(1f, bitmap.height / bitmap.width.toFloat())
         var tone = 0f
-        for (lane in slotBounds) {
-            val left = (((lane.left - 0.5f) / across + 0.5f) * bitmap.width).toInt()
+        for (region in regions) {
+            val left = (((region[0] - 0.5f) / across + 0.5f) * bitmap.width).toInt()
                 .coerceIn(0, bitmap.width - 1)
-            val right = (((lane.right - 0.5f) / across + 0.5f) * bitmap.width).toInt()
+            val right = (((region[2] - 0.5f) / across + 0.5f) * bitmap.width).toInt()
                 .coerceIn(left + 1, bitmap.width)
-            val top = (((lane.top - 0.5f) / down + 0.5f) * bitmap.height).toInt()
+            val top = (((region[1] - 0.5f) / down + 0.5f) * bitmap.height).toInt()
                 .coerceIn(0, bitmap.height - 1)
-            val bottom = (((lane.bottom - 0.5f) / down + 0.5f) * bitmap.height).toInt()
+            val bottom = (((region[3] - 0.5f) / down + 0.5f) * bitmap.height).toInt()
                 .coerceIn(top + 1, bitmap.height)
 
             val width = right - left
@@ -453,8 +492,7 @@ private class PhotoFaceRenderer(
                 for (x in 0 until width step 2) {
                     val pixel = pixels[y * width + x]
                     val grey = (0.2126f * Color.red(pixel) +
-                        0.7152f * Color.green(pixel) +
-                        0.0722f * Color.blue(pixel)).toInt()
+                        0.7152f * Color.green(pixel) + 0.0722f * Color.blue(pixel)).toInt()
                     histogram[grey.coerceIn(0, 255)]++
                     counted++
                 }
@@ -576,9 +614,20 @@ private class PhotoFaceRenderer(
         }
     }
 
-    /** The dim the lanes need for the values to read; 0 when they need none. */
-    private fun valueScrim(bright: Float): Int =
-        if (bright <= valueGreyLimit) 0 else ((1f - valueGreyLimit / bright) * 255f).toInt()
+    /**
+     * Extra scrim needed for the values and digits to read on the photo. The
+     * wearer's own shade already darkens the frame, so only the remaining gap to
+     * the contrast line is laid on top — adaptive readability never over-darkens
+     * a photo the wearer already shaded.
+     */
+    private fun readableScrim(bright: Float, shade: Float): Int {
+        val afterShade = bright * (1f - shade.coerceIn(0f, 0.85f))
+        return if (afterShade <= valueGreyLimit) {
+            0
+        } else {
+            ((1f - valueGreyLimit / afterShade) * 255f).toInt().coerceIn(0, 255)
+        }
+    }
 
     /** A new push from the phone can change colours and ambient behaviour mid-wear. */
     private fun currentConfig(): FaceConfig {
@@ -589,19 +638,58 @@ private class PhotoFaceRenderer(
             configStamp = stamp
             seenGeneration = FaceRefresh.generation()
             config = FaceCache.readConfig(context)
-            // The frame rate used to be fixed for the life of the face, so a move
-            // between minute and second resolution, or between a ring and a hand,
-            // needed a restart to take effect — and the restart is what froze the
-            // dial until the screen was cycled. The engine reads this delay again
-            // each time it schedules a frame, so setting it here is enough.
-            val interval = frameIntervalFor(config)
-            if (interval != appliedInterval) {
-                appliedInterval = interval
-                interactiveDrawModeUpdateDelayMillis = interval
-                android.util.Log.i("KeepsakeSync", "Frame interval: ${interval}ms")
-            }
         }
         return config
+    }
+
+    /**
+     * Builds the drawing config for this pass. Opt-in low-battery Lean only
+     * changes this copy: the saved config and the phone's face are untouched, and
+     * the wearer's design returns as soon as charging starts.
+     */
+    private fun effectiveConfig(raw: FaceConfig): FaceConfig {
+        val now = System.currentTimeMillis()
+        if (lastBatteryCheck == 0L || now - lastBatteryCheck >= 30_000L) {
+            lastBatteryCheck = now
+            readBattery()
+        }
+        autoLeanActive = AutoLean.nextActive(
+            enabled = raw.autoLeanLowBattery,
+            active = autoLeanActive,
+            percent = batteryPercent,
+            charging = batteryCharging,
+        )
+        val effective = AutoLean.apply(raw, autoLeanActive)
+        // The frame rate used to be fixed for the life of the face, so a move
+        // between minute and second resolution, or between a ring and a hand,
+        // needed a restart to take effect — and the restart is what froze the
+        // dial until the screen was cycled. The engine reads this delay again
+        // each time it schedules a frame, so setting it here is enough.
+        val interval = frameIntervalFor(effective)
+        if (interval != appliedInterval) {
+            appliedInterval = interval
+            interactiveDrawModeUpdateDelayMillis = interval
+            android.util.Log.i("KeepsakeSync", "Frame interval: ${interval}ms autoLean=$autoLeanActive")
+        }
+        return effective
+    }
+
+    private fun readBattery() {
+        val intent = runCatching {
+            context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        }.getOrNull()
+        val level = intent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+        val scale = intent?.getIntExtra(BatteryManager.EXTRA_SCALE, -1) ?: -1
+        batteryPercent = if (level >= 0 && scale > 0) {
+            (level * 100 / scale).coerceIn(0, 100)
+        } else {
+            null
+        }
+        val status = intent?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
+        val plugged = intent?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0
+        batteryCharging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
+            status == BatteryManager.BATTERY_STATUS_FULL ||
+            plugged != 0
     }
 
     override fun render(
@@ -611,7 +699,7 @@ private class PhotoFaceRenderer(
         sharedAssets: Renderer.SharedAssets,
     ) {
         val ambient = renderParameters.drawMode == DrawMode.AMBIENT
-        val config = currentConfig()
+        val config = effectiveConfig(currentConfig())
         drawDial(canvas, bounds, zonedDateTime, ambient, config)
         val now = zonedDateTime.toInstant()
         val lanes = orderedLanes(config)
@@ -655,10 +743,10 @@ private class PhotoFaceRenderer(
             if (!(unbound && clock - startedAt < REPORT_GRACE_MS)) {
                 // The probe carries no timestamp, or every comparison would differ
                 // and the file would be rewritten twice a second for nothing.
-                val probe = buildReport(lanes, config, borrowed, now, at = 0L)
+                val probe = buildReport(lanes, config, borrowed, now, at = 0L, autoLean = autoLeanActive, battery = batteryPercent)
                 if (probe != lastReport) {
                     lastReport = probe
-                    val body = buildReport(lanes, config, borrowed, now, clock)
+                    val body = buildReport(lanes, config, borrowed, now, clock, autoLean = autoLeanActive, battery = batteryPercent)
                     runCatching { FaceCache.reportFile(context).writeText(body) }
                     publishReport(body)
                 }
@@ -752,6 +840,8 @@ private class PhotoFaceRenderer(
         borrowed: Set<Int>,
         now: Instant,
         at: Long,
+        autoLean: Boolean,
+        battery: Int?,
     ): String {
         val reports = lanes.mapNotNull { (index, slot) ->
             if (index < 0) return@mapNotNull null
@@ -809,6 +899,10 @@ private class PhotoFaceRenderer(
             // of that comparison are then the phone's own clock, which no amount of
             // drift between the two devices can flip.
             .put("config", config.updatedAt)
+            // Additive diagnostic fields for the phone: whether the watch chose
+            // low-battery Lean for this draw, and the battery reading behind it.
+            .put("autoLean", autoLean)
+            .put("battery", battery ?: JSONObject.NULL)
             .put("lanes", JSONArray(reports))
             .toString()
     }
@@ -866,6 +960,23 @@ private class PhotoFaceRenderer(
 
         canvas.drawColor(Color.BLACK)
         val bitmap = photo()
+        val groundTone = if (bitmap != null) {
+            maxOf(photoTone, clockTone(bitmap, config.clockY))
+        } else {
+            0f
+        }
+        val adaptiveDim = if (!ambient && bitmap != null) {
+            readableScrim(groundTone, config.shade)
+        } else {
+            0
+        }
+        // The Dial layout already lays a 60% wash under its type; only the gap
+        // left above that wash is added, so it never over-darkens the photo.
+        val dialDim = if (!ambient && bitmap != null && config.layout == FaceConfig.LAYOUT_DIAL) {
+            readableScrim(groundTone, maxOf(config.shade, 0.60f))
+        } else {
+            0
+        }
 
         // The layout the phone picked, drawn with the same geometry as the preview
         // so the dial on the wrist is the dial on the screen. A flat ambient dial
@@ -878,6 +989,10 @@ private class PhotoFaceRenderer(
             // A flat ambient dial is black, window or not.
             if (!(ambient && config.flatAmbient)) {
                 drawPhoto(canvas, bitmap, cx, cy, inner, ambient)
+                if (!ambient && adaptiveDim > 0) {
+                    scrimPaint.color = Color.argb(adaptiveDim, 0, 0, 0)
+                    canvas.drawRect(0f, 0f, w, h, scrimPaint)
+                }
             }
             canvas.restore()
             linePaint.color = 0x33F6F1E9
@@ -902,10 +1017,13 @@ private class PhotoFaceRenderer(
                     // photo, so it needs the same one the preview draws.
                     scrimPaint.color = if (ambient) 0xCC0B0A09.toInt() else 0x990B0A09.toInt()
                     canvas.drawRect(0f, 0f, w, h, scrimPaint)
+                    if (!ambient && dialDim > 0) {
+                        scrimPaint.color = Color.argb(dialDim, 0, 0, 0)
+                        canvas.drawRect(0f, 0f, w, h, scrimPaint)
+                    }
                 } else if (!ambient) {
-                    val dim = valueScrim(photoTone)
-                    if (dim > 0) {
-                        scrimPaint.color = Color.argb(dim, 0, 0, 0)
+                    if (adaptiveDim > 0) {
+                        scrimPaint.color = Color.argb(adaptiveDim, 0, 0, 0)
                         canvas.drawRect(0f, 0f, w, h, scrimPaint)
                     }
                 }

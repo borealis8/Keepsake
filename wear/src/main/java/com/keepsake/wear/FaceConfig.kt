@@ -1,6 +1,7 @@
 package com.keepsake.wear
 
 import android.content.Context
+import android.graphics.BitmapFactory
 import androidx.wear.watchface.Renderer
 import org.json.JSONArray
 import org.json.JSONObject
@@ -37,6 +38,8 @@ data class FaceConfig(
     val shade: Float = 0f,
     /** Clock baseline as a fraction of the dial radius below centre. */
     val clockY: Float = 0.36f,
+    /** Wearer opt-in: use a temporary Lean copy at 20% battery or lower. */
+    val autoLeanLowBattery: Boolean = false,
 ) {
     /** Whether the lane at [index] was pinned on the phone; false when unknown. */
     fun pinned(index: Int): Boolean = pins.getOrElse(index) { false }
@@ -129,6 +132,9 @@ object FaceCache {
     /** One previous photo, kept for rollback and removed with the copy on delete. */
     fun previousPhotoFile(context: Context): File = File(context.filesDir, "face-prev.png")
 
+    /** The config that goes with the previous photo, restored after an interrupted save. */
+    fun previousConfigFile(context: Context): File = File(context.filesDir, "face-prev.json")
+
     /** An incoming photo lands here and is decoded before it replaces the dial. */
     fun stagingPhotoFile(context: Context): File = File(context.filesDir, "face-staging.png")
     fun configFile(context: Context): File = File(context.filesDir, "face.json")
@@ -136,9 +142,56 @@ object FaceCache {
     /** What the running face says it is showing, answered to the phone on request. */
     fun reportFile(context: Context): File = File(context.filesDir, "face-report.json")
 
-    fun readConfig(context: Context): FaceConfig {
-        val file = configFile(context)
-        if (!file.exists()) return FaceConfig()
+    fun files(context: Context): FaceFiles = FaceFiles(context.filesDir)
+
+    /**
+     * Serialises a file transaction against recovery. The listener holds this
+     * across backup, replace and finish, so a watch face start or query cannot
+     * roll back a save that is still in progress.
+     */
+    fun <T> withLock(block: () -> T): T = synchronized(this) { block() }
+
+    /**
+     * Repairs an interrupted write (journal present) or a corrupt current file
+     * (fall back to the previous usable copy). Safe to call on every start and
+     * before answering a phone query; a healthy watch returns [FaceRecovery.None].
+     */
+    @Synchronized
+    fun recoverIfNeeded(context: Context): FaceRecovery {
+        val files = files(context)
+        var result = files.recover()
+        if (result == FaceRecovery.None) {
+            val current = parseConfig(configFile(context))
+            val needsPrevious = (current == null && previousConfigFile(context).exists()) ||
+                (current != null && current.photoHash.isNotBlank() && !validPhoto(photoFile(context)))
+            if (needsPrevious) {
+                val previous = parseConfig(previousConfigFile(context))
+                val previousPhotoOk = previous == null ||
+                    previous.photoHash.isBlank() ||
+                    validPhoto(previousPhotoFile(context))
+                if (previous != null && previousPhotoOk && files.restorePrevious()) {
+                    result = FaceRecovery.Restored
+                    FaceRefresh.notifyChanged()
+                }
+            }
+        }
+        return result
+    }
+
+    private fun validPhoto(file: File): Boolean {
+        if (!file.exists() || file.length() <= 0L) return false
+        return runCatching {
+            val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(file.absolutePath, options)
+            options.outWidth > 0 && options.outHeight > 0
+        }.getOrDefault(false)
+    }
+
+    fun readConfig(context: Context): FaceConfig =
+        parseConfig(configFile(context)) ?: FaceConfig()
+
+    private fun parseConfig(file: File): FaceConfig? {
+        if (!file.exists()) return null
         return runCatching {
             val json = JSONObject(file.readText())
             FaceConfig(
@@ -156,8 +209,9 @@ object FaceCache {
                 revision = json.optLong("revision", 0L),
                 shade = json.optDouble("shade", 0.0).toFloat().coerceIn(0f, 0.85f),
                 clockY = json.optDouble("clockY", 0.36).toFloat().coerceIn(0.15f, 0.5f),
+                autoLeanLowBattery = json.optBoolean("autoLeanLowBattery", false),
             )
-        }.getOrDefault(FaceConfig())
+        }.getOrNull()
     }
 
     /**
@@ -192,7 +246,7 @@ object FaceCache {
             }
         }.orEmpty()
 
-    fun writeConfig(context: Context, config: FaceConfig) {
+    fun encodeConfig(config: FaceConfig): String {
         val json = JSONObject()
             .put("name", config.name)
             .put("handColor", config.handColor.toLong() and 0xFFFFFFFFL)
@@ -208,6 +262,11 @@ object FaceCache {
             .put("revision", config.revision)
             .put("shade", config.shade.toDouble())
             .put("clockY", config.clockY.toDouble())
-        configFile(context).writeText(json.toString())
+            .put("autoLeanLowBattery", config.autoLeanLowBattery)
+        return json.toString()
+    }
+
+    fun writeConfig(context: Context, config: FaceConfig) {
+        files(context).writeConfig(encodeConfig(config))
     }
 }

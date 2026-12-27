@@ -310,6 +310,7 @@ class FaceStore(
         put("favorite", face.favorite)
         put("shade", face.shade.toDouble())
         put("clockY", face.clockY.toDouble())
+        put("autoLeanLowBattery", face.autoLeanLowBattery)
         face.fullLean?.let { saved ->
             put(
                 "fullLean",
@@ -398,6 +399,7 @@ class FaceStore(
             shade = json.optDouble("shade", 0.0).toFloat().coerceIn(0f, 0.85f),
             clockY = json.optDouble("clockY", 0.36).toFloat().coerceIn(0.15f, 0.5f),
             fullLean = fullLean,
+            autoLeanLowBattery = json.optBoolean("autoLeanLowBattery", false),
         )
     }
 

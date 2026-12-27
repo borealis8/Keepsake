@@ -25,11 +25,22 @@ class TransferTextTest {
     }
 
     @Test
-    fun olderReportKeepsNotDrawnStatus() {
+    fun olderReportKeepsNotDrawnStatusAndShowsActivationSteps() {
         val report = WatchReport(at = 1L, configAt = 99L, lanes = emptyList())
+        val text = confirmedText(saved, report)
         assertEquals(
-            "Saved on watch · Google Pixel Watch · 42 KB photo · saved; the watch has not drawn it yet",
-            confirmedText(saved, report),
+            "Saved on watch · Google Pixel Watch · 42 KB photo · open Watch face settings on your watch and choose Keepsake",
+            text,
+        )
+    }
+
+    @Test
+    fun unknownActiveStateNeverClaimsTheFaceIsActive() {
+        val report = WatchReport(at = 1L, configAt = 0L, lanes = emptyList())
+        val text = confirmedText(saved.copy(active = null), report)
+        assertEquals(
+            "Saved on watch · Google Pixel Watch · 42 KB photo · open Watch face settings on your watch and choose Keepsake",
+            text,
         )
     }
 }

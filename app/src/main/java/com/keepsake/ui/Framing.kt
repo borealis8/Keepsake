@@ -27,6 +27,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.keepsake.data.Face
+import com.keepsake.data.ReadabilitySuggestion
 import com.keepsake.ui.theme.Ink
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -175,6 +176,52 @@ private fun NudgeButton(
             color = Ink.Text,
             textAlign = TextAlign.Center,
         )
+    }
+}
+
+/** Optional on-device advice; applying it is one tap and the sliders still work. */
+@Composable
+fun ReadabilityCard(
+    face: Face,
+    suggestion: ReadabilitySuggestion,
+    onUpdate: (Face) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val change = suggestion.needsChange(face)
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(Ink.Surface, RoundedCornerShape(16.dp))
+            .border(1.dp, Ink.Border, RoundedCornerShape(16.dp))
+            .padding(12.dp),
+    ) {
+        Text(
+            "Readability suggestion",
+            style = MaterialTheme.typography.titleMedium,
+            color = Ink.Text,
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(
+            suggestion.note(face),
+            style = MaterialTheme.typography.bodySmall,
+            color = Ink.Muted,
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(
+            "Optional and on this phone. Nothing changes until you tap Apply; the sliders stay yours.",
+            style = MaterialTheme.typography.labelSmall,
+            color = Ink.Muted,
+        )
+        if (change) {
+            Spacer(Modifier.height(10.dp))
+            SecondaryButton(
+                label = "Apply suggestion",
+                onClick = {
+                    onUpdate(face.copy(clockY = suggestion.clockY, shade = suggestion.shade))
+                },
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
     }
 }
 

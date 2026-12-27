@@ -1,6 +1,7 @@
 package com.keepsake.wear
 
 import android.graphics.BitmapFactory
+import android.os.Build
 import android.util.Log
 import com.google.android.gms.tasks.Tasks
 import com.google.android.gms.wearable.Asset
@@ -11,6 +12,7 @@ import com.google.android.gms.wearable.MessageEvent
 import com.google.android.gms.wearable.PutDataMapRequest
 import com.google.android.gms.wearable.Wearable
 import com.google.android.gms.wearable.WearableListenerService
+import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
 import java.util.concurrent.Executors
@@ -77,6 +79,7 @@ class KeepsakeDataListener : WearableListenerService() {
                 revision = revision,
                 shade = map.getFloat("shade", 0f).coerceIn(0f, 0.85f),
                 clockY = map.getFloat("clockY", 0.36f).coerceIn(0.15f, 0.5f),
+                autoLeanLowBattery = map.getBoolean("autoLeanLowBattery", false),
             )
             val asset = map.getAsset("photo")
 
@@ -88,71 +91,88 @@ class KeepsakeDataListener : WearableListenerService() {
 
     private fun handleFace(config: FaceConfig, asset: Asset?) {
         val context = applicationContext
+        // Finish any interrupted write first, so a retry starts from the last usable face.
+        FaceCache.recoverIfNeeded(context)
+        val files = FaceCache.files(context)
         val previous = FaceCache.readConfig(context)
         val storedRevision = if (previous.revision > 0L) previous.revision else previous.updatedAt
         val configExists = FaceCache.configFile(context).exists()
-        val revision = config.revision
-
-        // An older revision than the one already saved is a stale receipt: ignore
-        // it and say so, without touching the dial or its photo.
-        if (configExists && revision < storedRevision) {
-            Log.i(TAG, "Ignored stale revision $revision (stored $storedRevision)")
-            publishAck(revision, saved = false, deleted = false, error = "stale revision")
-            return
-        }
-
         val photo = FaceCache.photoFile(context)
-        // The same revision arriving twice: answer as saved, change nothing.
-        if (configExists && revision == storedRevision && photo.length() > 0L &&
-            (asset == null || previous.photoHash == config.photoHash)
+        val revision = config.revision
+        val photoMatches = asset == null || previous.photoHash == config.photoHash
+
+        when (
+            revisionDecision(
+                storedRevision = storedRevision,
+                incomingRevision = revision,
+                hasConfig = configExists,
+                hasPhoto = photo.length() > 0L,
+                photoMatches = photoMatches,
+            )
         ) {
-            Log.i(TAG, "Duplicate revision $revision; ack only")
-            publishAck(revision, saved = true, deleted = false, error = "")
-            return
+            RevisionDecision.Stale -> {
+                Log.i(TAG, "Ignored stale revision $revision (stored $storedRevision)")
+                publishAck(revision, saved = false, deleted = false, error = "stale revision")
+                return
+            }
+            RevisionDecision.Duplicate -> {
+                Log.i(TAG, "Duplicate revision $revision; ack only")
+                publishAck(revision, saved = true, deleted = false, error = "")
+                return
+            }
+            RevisionDecision.Accept -> Unit
         }
 
-        var replacedPhoto = false
-        try {
-            if (asset != null) {
-                val staging = FaceCache.stagingPhotoFile(context)
-                try {
-                    staging.delete()
-                    copyAsset(asset, staging)
-                    // Decode the whole staged image before it can replace the dial:
-                    // a truncated or corrupt transfer leaves the working face alone.
-                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                    BitmapFactory.decodeFile(staging.absolutePath, bounds)
-                    val decoded = if (bounds.outWidth > 0 && bounds.outHeight > 0) {
-                        BitmapFactory.decodeFile(staging.absolutePath)
-                    } else {
-                        null
-                    }
-                    if (decoded == null) error("bad image")
-                    decoded.recycle()
-                } catch (error: Throwable) {
-                    staging.delete()
-                    Log.w(TAG, "Incoming photo rejected: ${error.message}")
-                    publishAck(revision, saved = false, deleted = false, error = "image could not be decoded")
-                    return
+        // Stage and decode the whole incoming image before it can touch the live
+        // face. A truncated or corrupt transfer leaves the working dial alone.
+        if (asset != null) {
+            val staging = FaceCache.stagingPhotoFile(context)
+            try {
+                staging.delete()
+                copyAsset(asset, staging)
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeFile(staging.absolutePath, bounds)
+                val decoded = if (bounds.outWidth > 0 && bounds.outHeight > 0) {
+                    BitmapFactory.decodeFile(staging.absolutePath)
+                } else {
+                    null
                 }
-                if (photo.exists()) {
-                    photo.copyTo(FaceCache.previousPhotoFile(context), overwrite = true)
-                }
-                if (!staging.renameTo(photo)) {
-                    staging.copyTo(photo, overwrite = true)
-                    staging.delete()
-                }
-                replacedPhoto = true
+                if (decoded == null) error("bad image")
+                decoded.recycle()
+            } catch (error: Throwable) {
+                staging.delete()
+                Log.w(TAG, "Incoming photo rejected: ${error.message}")
+                publishAck(revision, saved = false, deleted = false, error = "image could not be decoded")
+                return
             }
+        }
 
+        val failure: String? = FaceCache.withLock {
+            var transactionStarted = false
+            try {
+                if (!files.begin(revision, config.photoHash)) error("could not back up the current face")
+                transactionStarted = true
+                if (asset != null && !files.commitPhoto()) error("could not replace the photo")
+                if (!files.writeConfig(FaceCache.encodeConfig(config))) error("could not write the face settings")
+                files.finish()
+                null
+            } catch (error: Throwable) {
+                // Roll back to the backup so the files cannot disagree; if the
+                // process dies before this runs, the journal restores it next start.
+                if (transactionStarted) files.recover()
+                FaceCache.recoverIfNeeded(context)
+                Log.w(TAG, "Face save failed: ${error.message}")
+                error.message ?: "save failed"
+            }
+        }
+        // No restart, ever: ending this process is what dropped the wallpaper and
+        // left the dial frozen on its last frame until the screen was cycled. The
+        // running face re-reads the config on the next frame and sets its own draw
+        // rate.
+        FaceRefresh.notifyChanged()
+        if (failure == null) {
             val lanesChanged = previous.complications != config.complications
             val pinsChanged = previous.pins != config.pins
-            FaceCache.writeConfig(context, config)
-            // No restart, ever: ending this process is what dropped the wallpaper and
-            // left the dial frozen on its last frame until the screen was cycled. The
-            // running face re-reads the config on the next frame and sets its own draw
-            // rate.
-            FaceRefresh.notifyChanged()
             Log.i(
                 TAG,
                 "Face updated: rev=$revision ${config.name}, " +
@@ -163,21 +183,15 @@ class KeepsakeDataListener : WearableListenerService() {
                     "ticks=${if (config.minuteResolution) "minute" else "second"}",
             )
             publishAck(revision, saved = true, deleted = false, error = "")
-        } catch (error: Throwable) {
-            // Put the old photo back so the file and face.json cannot disagree.
-            if (replacedPhoto) {
-                runCatching {
-                    val old = FaceCache.previousPhotoFile(context)
-                    if (old.exists()) old.copyTo(photo, overwrite = true) else photo.delete()
-                }
-            }
-            Log.w(TAG, "Face save failed: ${error.message}")
-            publishAck(revision, saved = false, deleted = false, error = error.message ?: "save failed")
+        } else {
+            publishAck(revision, saved = false, deleted = false, error = failure)
         }
     }
 
     private fun handleDelete(revision: Long) {
         val context = applicationContext
+        FaceCache.recoverIfNeeded(context)
+        val files = FaceCache.files(context)
         val previous = FaceCache.readConfig(context)
         val storedRevision = if (previous.revision > 0L) previous.revision else previous.updatedAt
         // A delayed delete must not erase a newer save or lower the stored revision.
@@ -186,22 +200,35 @@ class KeepsakeDataListener : WearableListenerService() {
             publishAck(revision, saved = false, deleted = false, error = "stale revision")
             return
         }
-        runCatching {
-            FaceCache.photoFile(context).delete()
-            FaceCache.previousPhotoFile(context).delete()
-            FaceCache.stagingPhotoFile(context).delete()
-            val config = FaceCache.readConfig(context).copy(
-                photoHash = "",
-                revision = revision,
-                updatedAt = revision,
-            )
-            FaceCache.writeConfig(context, config)
-            FaceRefresh.notifyChanged()
+        val failure: String? = FaceCache.withLock {
+            var transactionStarted = false
+            try {
+                if (!files.begin(revision)) error("could not back up the current face")
+                transactionStarted = true
+                val config = previous.copy(
+                    photoHash = "",
+                    revision = revision,
+                    updatedAt = revision,
+                )
+                if (!files.writeConfig(FaceCache.encodeConfig(config))) error("could not write the face settings")
+                if (files.photo.exists() && !files.photo.delete()) error("could not delete the photo")
+                // The previous copies are removed only after the delete is committed.
+                files.removePrevious()
+                files.finish()
+                null
+            } catch (error: Throwable) {
+                if (transactionStarted) files.recover()
+                FaceCache.recoverIfNeeded(context)
+                Log.w(TAG, "Delete failed", error)
+                error.message ?: "delete failed"
+            }
+        }
+        FaceRefresh.notifyChanged()
+        if (failure == null) {
             Log.i(TAG, "Watch copy deleted at rev=$revision")
             publishAck(revision, saved = false, deleted = true, error = "")
-        }.onFailure { error ->
-            Log.w(TAG, "Delete failed", error)
-            publishAck(revision, saved = false, deleted = false, error = error.message ?: "delete failed")
+        } else {
+            publishAck(revision, saved = false, deleted = false, error = failure)
         }
     }
 
@@ -214,6 +241,11 @@ class KeepsakeDataListener : WearableListenerService() {
             dataMap.putBoolean("deleted", deleted)
             dataMap.putString("error", error)
             dataMap.putLong("at", System.currentTimeMillis())
+            // Additive fields only: older phones ignore them and older watches omit
+            // them, so the existing face, photo-hash, report and ack paths stay usable.
+            dataMap.putInt("protocol", WATCH_PROTOCOL)
+            dataMap.putBoolean("autoLean", true)
+            dataMap.putString("watchVersion", versionName())
         }
         runCatching {
             Tasks.await(
@@ -236,11 +268,13 @@ class KeepsakeDataListener : WearableListenerService() {
         when (event.path) {
             PHOTO_QUERY -> runCatching { io.execute { answerPhotoQuery(event.sourceNodeId) } }
             REPORT_QUERY -> runCatching { io.execute { answerReport(event.sourceNodeId) } }
+            CAPS_QUERY -> runCatching { io.execute { answerCapabilities(event.sourceNodeId) } }
         }
     }
 
     private fun answerPhotoQuery(phoneNodeId: String) {
         val context = applicationContext
+        FaceCache.recoverIfNeeded(context)
         val held = if (FaceCache.photoFile(context).length() > 0L) {
             FaceCache.readConfig(context).photoHash
         } else {
@@ -277,6 +311,29 @@ class KeepsakeDataListener : WearableListenerService() {
         Log.i(TAG, "Face report answered: ${body.length} bytes")
     }
 
+    /** Versioned feature check; the old paths stay untouched for older installs. */
+    private fun answerCapabilities(phoneNodeId: String) {
+        val context = applicationContext
+        val body = JSONObject()
+            .put("protocol", WATCH_PROTOCOL)
+            .put("autoLean", true)
+            .put("canvasFace", true)
+            .put("sdk", Build.VERSION.SDK_INT)
+            .put("version", versionName())
+            .toString()
+        Tasks.await(
+            Wearable.getMessageClient(context)
+                .sendMessage(phoneNodeId, CAPS_QUERY, body.toByteArray(Charsets.UTF_8)),
+            10,
+            TimeUnit.SECONDS,
+        )
+        Log.i(TAG, "Capabilities answered: protocol=$WATCH_PROTOCOL")
+    }
+
+    private fun versionName(): String = runCatching {
+        packageManager.getPackageInfo(packageName, 0).versionName.orEmpty()
+    }.getOrDefault("")
+
     private fun copyAsset(asset: Asset, target: File) {
         val response = Tasks.await(
             Wearable.getDataClient(applicationContext).getFdForAsset(asset),
@@ -298,5 +355,9 @@ class KeepsakeDataListener : WearableListenerService() {
 
         /** Asked after a push; answered with what the dial is showing. */
         const val REPORT_QUERY = "/keepsake/report"
+
+        /** Versioned capability query, kept off the legacy paths. */
+        const val CAPS_QUERY = "/keepsake/v2/caps"
+        const val WATCH_PROTOCOL = 2
     }
 }

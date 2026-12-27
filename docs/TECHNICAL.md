@@ -236,6 +236,58 @@ the version inside each APK and removes older keepsake files from `public/`.
   Wear OS 5 (Android 15). Watch Face Format v4 and Watch Face Push need Wear OS
   6, so the canvas face stays and manual export is the fallback.
 
+## Reliability update (build 4)
+
+Both modules keep `versionName` 1.0.0 and move to `versionCode` 4 so the update
+installs over an existing 1.0.0 build. No new GitHub release is published, so
+the README and site downloads still name the 1.0.0 release assets.
+
+- **Transfer queue and automatic resume.** One queued edit is kept per watch
+  across app restarts, with the encoded photo beside it so the source folder is
+  not needed for a retry. A newer edit for that watch replaces the older one; an
+  older revision can never replace a newer queued edit. Automatic resume tries at
+  0, 3, 12 and 30 seconds on app resume, a network change or a new queued edit,
+  then stops; there is no continuous polling. One send runs at a time. A late
+  receipt older than the stored receipt is ignored, and a newer queued edit is
+  not cleared or marked active by an older save. Manual Retry and Cancel stay.
+- **Adaptive photo quality.** Standard, Balanced and Compact profiles (384 px
+  until the watch's limit, then smaller sizes and lower WebP qualities) follow
+  Halocast's shape: two pressure signals inside the cooldown lower one step,
+  three fast healthy confirmations after a 30 s cooldown restore one step.
+  Missing watch or companion and slow confirmations never promote quality. State
+  survives restarts. A queued retry at a lower profile re-encodes the stored crop
+  without reading the folder again.
+- **Compatibility.** `/keepsake/face`, `/keepsake/photo-hash`, `/keepsake/report`,
+  `/keepsake/delete` and `/keepsake/ack` keep their existing fields. New ack
+  fields (`protocol`, `autoLean`, `watchVersion`), the face field
+  `autoLeanLowBattery`, and report fields (`autoLean`, `battery`) are additive.
+  The feature check uses the versioned message path `/keepsake/v2/caps`; an
+  older watch simply does not answer and the phone stays on the legacy path.
+- **Restart-safe watch saves.** `FaceFiles` backs up the current config and
+  photo, writes a journal, replaces the photo, writes the config through a temp
+  file and only then clears the journal. Startup, photo queries and delete all
+  run recovery first; an unfinished save restores the last usable design and a
+  corrupt current photo falls back to the previous copy. Listener file
+  transactions hold the same lock as recovery so a watch face start cannot roll
+  back a save in progress.
+- **Readability advice.** Design shows an optional on-device suggestion for clock
+  height and extra shade, measured on the same cropped and treated dial the watch
+  receives. Nothing changes until **Apply suggestion**; the manual sliders stay.
+  On the watch, the interactive scrim adds only the contrast still missing after
+  the wearer's shade, measured behind the clock/date and the filled lanes. The
+  Dial layout accounts for its fixed 60% wash before adding any extra scrim.
+- **Opt-in low-battery Lean.** Lean has an opt-in switch per face. At 20% or
+  lower, not charging, the watch draws an effective Lean copy (dim/black ambient,
+  minute updates); charging restores the chosen design immediately and the mode
+  stays on until above 25%, so it does not flap. The saved watch config and the
+  phone's face are never rewritten. The watch report carries the battery reading
+  and whether low-battery Lean is active. No battery-saving number is claimed for
+  this feature: the existing battery figures remain models, not measurements.
+- **Diagnostics.** The phone keeps the last 40 transfer events (send, saved,
+  queued, adaptive profile changes, capability check, automatic retry, delete,
+  cancel) and can share them as plain text from the Watch tab. The report carries
+  no photos or folder paths.
+
 ## Comparing the pushed frame with the preview
 
 The debug build carries an exporter that renders the frame a push would send,

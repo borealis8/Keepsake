@@ -147,6 +147,9 @@ data class WatchReport(
      */
     val configAt: Long,
     val lanes: List<LaneReport>,
+    /** Additive watch diagnostics; false/null on older watch builds. */
+    val autoLean: Boolean = false,
+    val batteryPercent: Int? = null,
 ) {
     val live: Int get() = lanes.count { !it.empty }
 
@@ -177,6 +180,12 @@ data class WatchReport(
                     at = json.optLong("at", 0L),
                     configAt = json.optLong("config", 0L),
                     lanes = lanes.sortedBy { it.lane },
+                    autoLean = json.optBoolean("autoLean", false),
+                    batteryPercent = if (json.has("battery") && !json.isNull("battery")) {
+                        json.optInt("battery", -1).takeIf { it in 0..100 }
+                    } else {
+                        null
+                    },
                 )
             }.getOrNull()
         }

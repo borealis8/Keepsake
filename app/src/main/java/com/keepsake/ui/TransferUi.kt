@@ -31,7 +31,7 @@ fun PendingTransferCard(
             .padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 2.dp),
     ) {
         Text(
-            text = "Queued for ${pending.watchName}: “${pending.faceName}” — tap Retry when the watch is reachable.",
+            text = "Queued for ${pending.watchName}: “${pending.faceName}” — Keepsake retries automatically when the watch is reachable, or tap Retry now.",
             style = MaterialTheme.typography.bodySmall,
             color = Ink.Text,
         )

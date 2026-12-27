@@ -211,6 +211,20 @@ fun LeanScreen(
                 delta = "−0.4%",
                 deltaMuted = !lean.flatAmbient,
             )
+            Spacer(Modifier.height(8.dp))
+            ToggleRow(
+                title = "Lean automatically at low battery",
+                subtitle = "Optional. At 20% or lower, and not charging, the watch draws a temporary " +
+                    "Lean copy. Your chosen design returns when charging starts; your saved face is never rewritten.",
+                checked = face.autoLeanLowBattery,
+                onCheckedChange = { enabled ->
+                    val next = face.copy(autoLeanLowBattery = enabled)
+                    onUpdate(next)
+                    if (!sending) send(next, "Saving low-battery Lean setting…")
+                },
+                delta = "Opt-in",
+                deltaMuted = true,
+            )
 
             Spacer(Modifier.height(20.dp))
             SectionHeader("Iterations", "of this face")
@@ -269,7 +283,8 @@ fun LeanScreen(
                         }
                     },
                     onCancel = {
-                        transfers.cancel()
+                        transfers.cancel(face.id)
+                        transfers.log("cancel", "Canceled the queued edit for “${face.name}”", face.name)
                         transferStatus.showMessage(
                             "Canceled the queued edit. The watch keeps its previous face.",
                         )

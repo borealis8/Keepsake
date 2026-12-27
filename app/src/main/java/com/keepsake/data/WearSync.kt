@@ -2,6 +2,7 @@ package com.keepsake.data
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.util.Log
 import com.google.android.gms.common.ConnectionResult
 import com.google.android.gms.common.GoogleApiAvailability
@@ -36,6 +37,9 @@ sealed interface SyncResult {
         val bytes: Int,
         val photoSent: Boolean,
         val active: Boolean?,
+        /** Additive fields from the watch's ack; older watches send none. */
+        val watchProtocol: Int = 0,
+        val watchVersion: String = "",
     ) : SyncResult
 
     /** The item reached the data layer but the watch did not confirm in time. */
@@ -65,6 +69,15 @@ sealed interface DeleteResult {
     data class Failed(val message: String) : DeleteResult
 }
 
+/** Features the watch app answers on the versioned capability path. */
+data class WatchCapabilities(
+    val protocol: Int = 0,
+    val autoLean: Boolean = false,
+    val canvasFace: Boolean = false,
+    val version: String = "",
+    val sdk: Int = 0,
+)
+
 /**
  * The frame a push would send: the flattened bitmap that was encoded and the
  * encoded asset itself. [bytes] is plain data and stays valid after [recycle];
@@ -86,10 +99,12 @@ class FacePayload(
     val photoHash: String,
     val photoBytes: ByteArray,
     val settings: JSONObject,
+    val profile: TransferProfile = TransferProfile.Standard,
 ) {
     fun toJson(): JSONObject = JSONObject(settings.toString())
         .put("revision", revision)
         .put("photoHash", photoHash)
+        .put("profile", profile.name)
         .put("photoB64", Base64.getEncoder().encodeToString(photoBytes))
 
     companion object {
@@ -98,11 +113,14 @@ class FacePayload(
             val settings = JSONObject(json.toString())
             val photo = json.optString("photoB64")
             settings.remove("photoB64")
+            settings.remove("profile")
             val revision = json.optLong("revision", json.optLong("updatedAt", 0L))
             val hash = json.optString("photoHash")
             val bytes = runCatching { Base64.getDecoder().decode(photo) }.getOrNull()
             if (revision <= 0L || hash.isBlank() || bytes == null || bytes.isEmpty()) return null
-            return FacePayload(revision, hash, bytes, settings)
+            val profile = TransferProfile.entries.firstOrNull { it.name == json.optString("profile") }
+                ?: TransferProfile.Standard
+            return FacePayload(revision, hash, bytes, settings, profile)
         }
     }
 }
@@ -150,6 +168,9 @@ object WearSync {
     /** The watch answers this with what its dial is showing. */
     private const val PATH_REPORT = "/keepsake/report"
 
+    /** Versioned feature query; older watches simply do not answer it. */
+    private const val PATH_CAPS = "/keepsake/v2/caps"
+
     /** A watch that does not answer within this is treated as holding no photo. */
     private const val QUERY_WAIT_MS = 1_500L
 
@@ -175,10 +196,19 @@ object WearSync {
         runCatching { watchNode(context)?.displayName?.takeIf { it.isNotBlank() } }.getOrNull()
     }
 
-    /** Builds a transfer for [face] at [revision] without contacting the watch. */
-    suspend fun prepare(context: Context, face: Face, revision: Long): FacePayload? =
+    /**
+     * Builds a transfer for [face] at [revision] without contacting the watch.
+     * [profile] picks the adaptive photo size/quality ladder; Standard is the
+     * same 384 px ladder 1.0 uses.
+     */
+    suspend fun prepare(
+        context: Context,
+        face: Face,
+        revision: Long,
+        profile: TransferProfile = TransferProfile.Standard,
+    ): FacePayload? =
         withContext(Dispatchers.IO) {
-            val frame = outgoingFrame(context, face) ?: return@withContext null
+            val frame = outgoingFrame(context, face, profile) ?: return@withContext null
             val bytes = frame.bytes
             frame.recycle()
             val hash = sha256(bytes)
@@ -198,8 +228,9 @@ object WearSync {
                 put("secondsStyle", face.secondsStyle.name)
                 put("shade", face.shade.toDouble())
                 put("clockY", face.clockY.toDouble())
+                put("autoLeanLowBattery", face.autoLeanLowBattery)
             }
-            FacePayload(revision, hash, bytes, settings)
+            FacePayload(revision, hash, bytes, settings, profile)
         }
 
     /** Sends an already-built payload and waits for the watch to confirm the save. */
@@ -246,8 +277,38 @@ object WearSync {
         // Saved is confirmed by the ack; whether the dial is drawing it is a
         // separate question, answered by the face's own report.
         val active = awaitActive(context, payload.revision)
-        SyncResult.Saved(watchName, payload.revision, payload.photoBytes.size, sendPhoto, active)
+        SyncResult.Saved(
+            watchName = watchName,
+            revision = payload.revision,
+            bytes = payload.photoBytes.size,
+            photoSent = sendPhoto,
+            active = active,
+            watchProtocol = ack.protocol,
+            watchVersion = ack.watchVersion,
+        )
     }
+
+    /**
+     * Asks the versioned capability path what this watch app supports. Null
+     * means an older watch app or no answer, so callers fall back to the legacy
+     * paths and the additive default fields.
+     */
+    suspend fun capabilities(context: Context, timeoutMs: Long = QUERY_WAIT_MS): WatchCapabilities? =
+        withContext(Dispatchers.IO) {
+            if (!playServicesReady(context)) return@withContext null
+            val node = runCatching { watchNode(context) }.getOrNull() ?: return@withContext null
+            val answer = ask(context, node.id, PATH_CAPS, timeoutMs) ?: return@withContext null
+            runCatching {
+                val json = JSONObject(answer)
+                WatchCapabilities(
+                    protocol = json.optInt("protocol", 0),
+                    autoLean = json.optBoolean("autoLean", false),
+                    canvasFace = json.optBoolean("canvasFace", false),
+                    version = json.optString("version", ""),
+                    sdk = json.optInt("sdk", 0),
+                )
+            }.getOrNull()
+        }
 
     /**
      * Waits for the dial's own report to reach [revision]. Returns true when it
@@ -318,12 +379,20 @@ object WearSync {
             dataMap.putString("secondsStyle", json.optString("secondsStyle", SecondsStyle.Ring.name))
             dataMap.putFloat("shade", json.optDouble("shade", 0.0).toFloat())
             dataMap.putFloat("clockY", json.optDouble("clockY", 0.36).toFloat())
+            dataMap.putBoolean("autoLeanLowBattery", json.optBoolean("autoLeanLowBattery", false))
             if (includePhoto) dataMap.putAsset("photo", Asset.createFromBytes(payload.photoBytes))
         }
         return request
     }
 
-    private data class WatchAck(val revision: Long, val saved: Boolean, val deleted: Boolean, val error: String)
+    private data class WatchAck(
+        val revision: Long,
+        val saved: Boolean,
+        val deleted: Boolean,
+        val error: String,
+        val protocol: Int = 0,
+        val watchVersion: String = "",
+    )
 
     /** Reads the ack item and returns it only when it answers [revision]. */
     private suspend fun awaitAck(context: Context, revision: Long, timeoutMs: Long = ACK_WAIT_MS): WatchAck? {
@@ -346,6 +415,8 @@ object WearSync {
                 saved = map.getBoolean("saved", false),
                 deleted = map.getBoolean("deleted", false),
                 error = map.getString("error").orEmpty(),
+                protocol = map.getInt("protocol", 0),
+                watchVersion = map.getString("watchVersion").orEmpty(),
             )
         } finally {
             items.release()
@@ -442,11 +513,16 @@ object WearSync {
      * exports it, so the photo on the wrist can be diffed against the preview
      * with no watch in the loop.
      */
-    suspend fun outgoingFrame(context: Context, face: Face): OutgoingFrame? =
+    suspend fun outgoingFrame(
+        context: Context,
+        face: Face,
+        profile: TransferProfile = TransferProfile.Standard,
+    ): OutgoingFrame? =
         withContext(Dispatchers.IO) {
-            val dial = dialPhoto(context, face) ?: return@withContext null
+            val base = minOf(DIAL_SIZE, profile.baseSize)
+            val dial = dialPhoto(context, face, base) ?: return@withContext null
             val pushed = if (face.lean.sixteenColour) posterise(dial) else dial
-            val bytes = encode(pushed)
+            val bytes = encode(pushed, base, profile.qualities)
             if (pushed !== dial) dial.recycle()
             OutgoingFrame(pushed, bytes)
         }
@@ -457,11 +533,15 @@ object WearSync {
      * exporter can show that exact photo with the posteriser skipped, instead of
      * rebuilding the pipeline beside it and hoping the two agree.
      */
-    internal suspend fun dialPhoto(context: Context, face: Face): Bitmap? =
+    internal suspend fun dialPhoto(
+        context: Context,
+        face: Face,
+        size: Int = DIAL_SIZE,
+    ): Bitmap? =
         withContext(Dispatchers.IO) {
             val source = Photos.decode(context, face.photoUri, DIAL_SIZE)
                 ?: return@withContext null
-            renderDialPhoto(source, face, DIAL_SIZE).also { source.recycle() }
+            renderDialPhoto(source, face, size).also { source.recycle() }
         }
 
     /**
@@ -471,13 +551,16 @@ object WearSync {
      * JPEG's bytes at this resolution, which is what makes the ceiling reachable
      * without sending a visibly softer photo.
      */
-    private fun encode(bitmap: Bitmap): ByteArray {
+    private fun encode(bitmap: Bitmap, base: Int, qualities: IntArray): ByteArray {
         var smallest = ByteArray(0)
-        for (size in intArrayOf(DIAL_SIZE, DIAL_SIZE * 3 / 4, DIAL_SIZE / 2, DIAL_SIZE * 3 / 8)) {
+        val sizes = intArrayOf(base, base * 3 / 4, base / 2, base * 3 / 8)
+            .map { it.coerceAtLeast(1) }
+            .distinct()
+        for (size in sizes) {
             val frame = if (size == bitmap.width) bitmap
             else Bitmap.createScaledBitmap(bitmap, size, size, true)
             try {
-                for (quality in intArrayOf(85, 70, 55, 40)) {
+                for (quality in qualities) {
                     val bytes = compress(frame, quality)
                     if (smallest.isEmpty() || bytes.size < smallest.size) smallest = bytes
                     if (bytes.size <= MAX_BYTES) return bytes
@@ -491,6 +574,41 @@ object WearSync {
         Log.w(TAG, "Photo stayed above ${MAX_BYTES / 1024} KB; sending ${smallest.size} bytes")
         return smallest
     }
+
+    /**
+     * Re-encodes an already queued payload at [profile] without reading the
+     * photo folder again. Used when adaptive quality lowers a queued retry; the
+     * settings and revision stay the same, only the cropped photo digest changes.
+     */
+    suspend fun reencode(payload: FacePayload, profile: TransferProfile): FacePayload? =
+        withContext(Dispatchers.IO) {
+            if (payload.profile == profile) return@withContext payload
+            val decoded = runCatching {
+                BitmapFactory.decodeByteArray(payload.photoBytes, 0, payload.photoBytes.size)
+            }.getOrNull() ?: return@withContext null
+            try {
+                val base = minOf(DIAL_SIZE, profile.baseSize)
+                val target = if (decoded.width > base) {
+                    Bitmap.createScaledBitmap(decoded, base, base, true)
+                } else {
+                    decoded
+                }
+                try {
+                    val bytes = encode(target, base, profile.qualities)
+                    FacePayload(
+                        revision = payload.revision,
+                        photoHash = sha256(bytes),
+                        photoBytes = bytes,
+                        settings = JSONObject(payload.settings.toString()),
+                        profile = profile,
+                    )
+                } finally {
+                    if (target !== decoded) target.recycle()
+                }
+            } finally {
+                if (!decoded.isRecycled) decoded.recycle()
+            }
+        }
 
     private fun compress(bitmap: Bitmap, quality: Int): ByteArray =
         ByteArrayOutputStream().use { out ->

@@ -1,5 +1,6 @@
 package com.keepsake.ui
 
+import android.content.Intent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -63,18 +64,21 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.keepsake.data.BatteryEstimate
 import com.keepsake.data.Complication
+import com.keepsake.data.DiagnosticEvent
 import com.keepsake.data.Face
 import com.keepsake.data.HandTone
 import com.keepsake.data.LANES
 import com.keepsake.data.LANE_SLOTS
 import com.keepsake.data.ManualExport
 import com.keepsake.data.PHOTO_PREVIEW_PX
+import com.keepsake.data.ReadabilitySuggestion
 import com.keepsake.data.SecondsStyle
 import com.keepsake.data.TransferReceipt
 import com.keepsake.data.TransferStore
 import com.keepsake.data.enhanceStrength
 import com.keepsake.data.DeleteResult
 import com.keepsake.data.Treatment
+import com.keepsake.data.WatchCapabilities
 import com.keepsake.data.WatchReport
 import com.keepsake.data.WearSync
 import com.keepsake.ui.theme.Ink
@@ -96,6 +100,7 @@ fun DetailScreen(
     onDuplicate: () -> Unit,
 ) {
     val bitmap = rememberPhoto(face.photoUri, PHOTO_PREVIEW_PX)
+    val readability = rememberReadabilitySuggestion(face)
     var tab by remember { mutableStateOf("Design") }
     var confirmDelete by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
@@ -113,11 +118,25 @@ fun DetailScreen(
     var confirmDeleteWatch by remember { mutableStateOf(false) }
     var exportStatus by remember(face.id) { mutableStateOf<String?>(null) }
     var watchName by remember(face.id) { mutableStateOf<String?>(null) }
+    var capabilities by remember(face.id) { mutableStateOf<WatchCapabilities?>(null) }
     val pending = transfers.pendingFor(face.id)
     val receipt = transfers.receipt
 
     LaunchedEffect(face.id) {
         watchName = WearSync.selectedWatchName(context)
+        val caps = WearSync.capabilities(context)
+        capabilities = caps
+        transfers.log(
+            "caps",
+            if (caps != null) {
+                "Watch app ${caps.version.ifBlank { "unknown" }} · protocol ${caps.protocol} · " +
+                    "auto-Lean ${if (caps.autoLean) "supported" else "not supported"}"
+            } else if (watchName != null) {
+                "Watch app did not answer the versioned capability check; legacy paths in use"
+            } else {
+                "No watch available for the capability check"
+            },
+        )
     }
 
     FollowWatchReport(context, face.id, receipt, transfers) { report = it }
@@ -257,6 +276,7 @@ fun DetailScreen(
                 DesignTab(
                     face = face,
                     bitmap = bitmap,
+                    readability = readability,
                     onUpdate = onUpdate,
                     exportStatus = exportStatus,
                     onExport = {
@@ -279,6 +299,21 @@ fun DetailScreen(
                     checking = checking,
                     watchName = watchName,
                     receipt = receipt,
+                    capabilities = capabilities,
+                    diagnostics = transfers.diagnostics,
+                    onShareDiagnostics = {
+                        val share = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_SUBJECT, "Keepsake transfer diagnostics")
+                            putExtra(Intent.EXTRA_TEXT, transfers.exportDiagnostics())
+                        }
+                        runCatching {
+                            context.startActivity(
+                                Intent.createChooser(share, "Share Keepsake diagnostics"),
+                            )
+                        }
+                    },
+                    onClearDiagnostics = { transfers.clearDiagnostics() },
                     onDeleteWatchCopy = { confirmDeleteWatch = true },
                     onCheck = {
                         if (!checking) {
@@ -352,7 +387,8 @@ fun DetailScreen(
                         }
                     },
                     onCancel = {
-                        transfers.cancel()
+                        transfers.cancel(face.id)
+                        transfers.log("cancel", "Canceled the queued edit for “${face.name}”", face.name)
                         transferStatus.showMessage(
                             "Canceled the queued edit. The watch keeps its previous face.",
                         )
@@ -515,6 +551,7 @@ fun DetailScreen(
                             DeleteResult.NoWatch -> "No watch connected — nothing was deleted"
                             is DeleteResult.Failed -> "Not deleted — ${result.message}"
                         }
+                        transfers.log("delete", message)
                         transferStatus.showMessage(message, ok = result is DeleteResult.Deleted)
                     }
                 }) { Text("Delete watch copy", color = Ink.Primary) }
@@ -611,12 +648,17 @@ private fun OledBlacksRow(
 private fun DesignTab(
     face: Face,
     bitmap: androidx.compose.ui.graphics.ImageBitmap?,
+    readability: ReadabilitySuggestion?,
     onUpdate: (Face) -> Unit,
     exportStatus: String?,
     onExport: () -> Unit,
 ) {
     Column {
         FramingControls(face = face, onUpdate = onUpdate)
+        if (readability != null) {
+            Spacer(Modifier.height(10.dp))
+            ReadabilityCard(face = face, suggestion = readability, onUpdate = onUpdate)
+        }
         Spacer(Modifier.height(20.dp))
         SectionHeader("Photo treatment", "From your folder")
         Spacer(Modifier.height(10.dp))
@@ -956,6 +998,75 @@ private fun DesignTab(
 }
 
 @Composable
+private fun KeepsakeDiagnosticsCard(
+    capabilities: WatchCapabilities?,
+    diagnostics: List<DiagnosticEvent>,
+    onShare: () -> Unit,
+    onClear: () -> Unit,
+) {
+    val recent = diagnostics.takeLast(4)
+    KeepsakeCard {
+        Text("Transfer diagnostics", style = MaterialTheme.typography.titleMedium, color = Ink.Text)
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = when {
+                capabilities == null ->
+                    "Watch capabilities: no answer from the versioned check; legacy paths remain in use."
+                else ->
+                    "Watch capabilities: protocol ${capabilities.protocol} · " +
+                        "auto-Lean ${if (capabilities.autoLean) "ready" else "not available"} · " +
+                        "watch app ${capabilities.version.ifBlank { "unknown" }}"
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = Ink.Text,
+        )
+        Spacer(Modifier.height(8.dp))
+        if (recent.isEmpty()) {
+            Text(
+                "No transfer events yet.",
+                style = MaterialTheme.typography.bodySmall,
+                color = Ink.Muted,
+            )
+        } else {
+            recent.forEach { event ->
+                Text(
+                    event.line(),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Ink.Muted,
+                )
+                Spacer(Modifier.height(3.dp))
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            SecondaryButton(
+                label = "Share diagnostics",
+                onClick = onShare,
+                modifier = Modifier.weight(1f),
+            )
+            if (diagnostics.isNotEmpty()) {
+                GhostButton(
+                    label = "Clear",
+                    onClick = onClear,
+                    color = Ink.Muted,
+                    modifier = Modifier.width(72.dp),
+                )
+            }
+        }
+        Spacer(Modifier.height(4.dp))
+        Text(
+            "Kept on this phone. Shared text has revision numbers and status events, never photos or folder paths.",
+            style = MaterialTheme.typography.labelSmall,
+            color = Ink.Muted,
+        )
+    }
+}
+
+@Composable
 private fun WatchTab(
     face: Face,
     bitmap: androidx.compose.ui.graphics.ImageBitmap?,
@@ -963,6 +1074,10 @@ private fun WatchTab(
     checking: Boolean,
     watchName: String?,
     receipt: TransferReceipt?,
+    capabilities: WatchCapabilities?,
+    diagnostics: List<DiagnosticEvent>,
+    onShareDiagnostics: () -> Unit,
+    onClearDiagnostics: () -> Unit,
     onDeleteWatchCopy: () -> Unit,
     onCheck: () -> Unit,
 ) {
@@ -974,6 +1089,19 @@ private fun WatchTab(
                 "Selected watch: ${watchName ?: "no watch found yet"}",
                 style = MaterialTheme.typography.bodyMedium,
                 color = Ink.Text,
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = when {
+                    capabilities == null ->
+                        "Watch app capability check: no answer, so the original transfer paths stay in use."
+                    capabilities.autoLean ->
+                        "Watch app ${capabilities.version.ifBlank { "newer" }} · protocol ${capabilities.protocol} · automatic Lean ready"
+                    else ->
+                        "Watch app ${capabilities.version.ifBlank { "older" }} · protocol ${capabilities.protocol} · automatic Lean not offered by this watch app"
+                },
+                style = MaterialTheme.typography.labelSmall,
+                color = Ink.Muted,
             )
             Spacer(Modifier.height(4.dp))
             Text(
@@ -1014,8 +1142,10 @@ private fun WatchTab(
             }
             Spacer(Modifier.height(6.dp))
             Text(
-                "Edits queue while the watch is away; tap Retry when it is reachable. Wear OS can route a " +
-                    "Data Layer transfer through Google Cloud when Bluetooth is unavailable; transfers are encrypted.",
+                "Edits queue while the watch is away. Keepsake retries automatically a few times with a short " +
+                    "backoff when the app reopens or the network changes, and you can tap Retry at any time. " +
+                    "Wear OS can route a Data Layer transfer through Google Cloud when Bluetooth is unavailable; " +
+                    "transfers are encrypted.",
                 style = MaterialTheme.typography.labelSmall,
                 color = Ink.Muted,
             )
@@ -1039,9 +1169,25 @@ private fun WatchTab(
         Spacer(Modifier.height(18.dp))
         LaneCheckCard(face = face, report = report, checking = checking, onCheck = onCheck)
         Spacer(Modifier.height(18.dp))
+        KeepsakeDiagnosticsCard(
+            capabilities = capabilities,
+            diagnostics = diagnostics,
+            onShare = onShareDiagnostics,
+            onClear = onClearDiagnostics,
+        )
+        Spacer(Modifier.height(18.dp))
         val drain = BatteryEstimate.drainPerHour(face)
         KeepsakeCard {
             Text("Watch battery", style = MaterialTheme.typography.titleLarge, color = Ink.Text)
+            report?.batteryPercent?.let { pct ->
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "Watch report: $pct% battery" +
+                        if (report.autoLean) " · low-battery Lean active" else "",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Ink.Battery,
+                )
+            }
             Spacer(Modifier.height(8.dp))
             Text(
                 String.format(
